@@ -74,7 +74,8 @@ def import_transactions(transactions, account_id, plan_id, access_token=None):
 
     transactions - list of dicts from ynab_api.format.to_ynab()
                    (date, payee_name, import_id, amount, memo), and payee_id
-                   for transfers (ynab_api/transfers.py)
+                   for transfers (ynab_api/transfers.py). A receipt, from
+                   to_ynab_receipt(), has import_id None and its own "cleared"
     account_id   - the YNAB account to add them to (your GCash account)
     plan_id      - YNAB plan (budget) id that contains that account
     access_token - token from the web app; None uses $BEARER_TOKEN
@@ -93,10 +94,11 @@ def import_transactions(transactions, account_id, plan_id, access_token=None):
                 # ignores payee_name
                 "payee_id": t.get("payee_id"),
                 "memo": t.get("memo"),
-                "import_id": t["import_id"],
+                # None for a receipt: no import_id, so YNAB treats it as user-entered
+                "import_id": t.get("import_id"),
                 # e.g. "red" on balance-correction rows so they stand out
                 "flag_color": t.get("flag_color"),
-                "cleared": "cleared",
+                "cleared": t.get("cleared", "cleared"),
                 # Left unapproved so each one is reviewed and approved in YNAB
                 "approved": False,
             }

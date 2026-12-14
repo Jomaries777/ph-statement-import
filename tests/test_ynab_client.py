@@ -133,6 +133,26 @@ class ImportTransactionsTest(MockedYnabTest):
         wrapper = self.api.create_transaction.call_args.args[1]
         self.assertEqual(wrapper.transactions[1].flag_color.value, "red")
 
+    def test_import_sends_receipts_uncleared_without_import_id(self):
+        self.api.create_transaction.return_value = response(transactions=[])
+        receipt = {**TRANSACTIONS[0], "import_id": None, "cleared": "uncleared"}
+        client.import_transactions([receipt], ACCOUNT_ID, PLAN_ID)
+        sent = self.api.create_transaction.call_args.args[1].transactions[0]
+        self.assertIsNone(sent.import_id)
+        self.assertEqual(sent.cleared.value, "uncleared")
+        self.assertIs(sent.approved, False)
+        # The request body carries "import_id": null, so YNAB treats it as user-entered
+        body = ynab.ApiClient(ynab.Configuration()).sanitize_for_serialization(sent)
+        self.assertIsNone(body["import_id"])
+        self.assertEqual(body["cleared"], "uncleared")
+
+    def test_statement_rows_still_cleared(self):
+        self.api.create_transaction.return_value = response(transactions=[])
+        client.import_transactions(TRANSACTIONS, ACCOUNT_ID, PLAN_ID)
+        sent = self.api.create_transaction.call_args.args[1].transactions[0]
+        self.assertEqual(sent.cleared.value, "cleared")
+        self.assertEqual(sent.import_id, "ETLPH:aaa")
+
 
 class CheckEndingBalanceTest(MockedYnabTest):
     API = "AccountsApi"

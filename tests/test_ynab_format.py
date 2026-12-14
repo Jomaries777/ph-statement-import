@@ -12,6 +12,7 @@ from decimal import Decimal
 
 from statement_etl.transaction import Transaction, transaction_ref
 from statement_etl.ynab_api import format as ynab_format
+from tests.fakes import ynab_txn
 
 
 class AmountsTest(unittest.TestCase):
@@ -123,6 +124,55 @@ class ToYnabTest(unittest.TestCase):
         self.assertEqual(
             ynab_format.to_ynab(t)["import_id"], ynab_format.make_import_id("maya", "K1")
         )
+
+
+GRAB_TXN = Transaction(
+    source="grab",
+    key="A-A1RIDE0000001AV",
+    date=datetime(2026, 12, 6, 9, 30),
+    payee="Grab",
+    amount=Decimal("-225.00"),
+    memo="Standard | Taxi ride, 2.18 km · Grab Ref: A-A1RIDE0000001AV",
+)
+
+
+class ToYnabReceiptTest(unittest.TestCase):
+    def test_receipt_has_no_import_id(self):
+        d = ynab_format.to_ynab_receipt(GRAB_TXN, cleared=False)
+        self.assertIsNone(d["import_id"])
+        self.assertEqual(d["cleared"], "uncleared")
+        self.assertEqual(d["amount"], -225000)
+
+    def test_cleared_receipt(self):
+        self.assertEqual(ynab_format.to_ynab_receipt(GRAB_TXN, cleared=True)["cleared"], "cleared")
+
+    def test_other_fields_match_to_ynab(self):
+        receipt = ynab_format.to_ynab_receipt(GRAB_TXN, cleared=False)
+        statement_row = ynab_format.to_ynab(GRAB_TXN)
+        for key in ("date", "payee_name", "amount", "memo", "flag_color"):
+            self.assertEqual(receipt[key], statement_row[key])
+        self.assertEqual(receipt["date"], "2026-12-06")
+
+
+class IsReceiptTest(unittest.TestCase):
+    def test_receipt(self):
+        self.assertTrue(ynab_format.is_receipt(ynab_txn(memo=GRAB_TXN.memo)))
+
+    def test_not_a_receipt(self):
+        cases = {
+            "has an import_id": ynab_txn(import_id="ETLPH:aaa", memo=GRAB_TXN.memo),
+            "no memo": ynab_txn(memo=None),
+            "hand-entered memo": ynab_txn(memo="Lunch with friends"),
+            "ref not at the end": ynab_txn(memo="Grab Ref: A-A1RIDE0000001AV paid in cash"),
+            "lowercase booking id": ynab_txn(memo="Grab Ref: A-a1ride"),
+            # YNAB merged a statement row into it: it is the statement's now
+            "matched with a statement row": ynab_txn(
+                memo=GRAB_TXN.memo, matched_transaction_id="txn-statement-1"
+            ),
+        }
+        for name, transaction in cases.items():
+            with self.subTest(name):
+                self.assertFalse(ynab_format.is_receipt(transaction))
 
 
 if __name__ == "__main__":
