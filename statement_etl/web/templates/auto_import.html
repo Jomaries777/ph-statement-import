@@ -234,6 +234,7 @@
                       aria-label="{{ field.label }}"
                       placeholder="{{ field.placeholder }}"
                       value="{{ field.value }}"
+                      data-prefill="{{ field.prefill }}"
                       autocomplete="{{ field.autocomplete }}"
                       {%- if field.inputmode %} inputmode="{{ field.inputmode }}"{% endif %}
                       {%- if field.maxlength %} maxlength="{{ field.maxlength }}"{% endif %}>

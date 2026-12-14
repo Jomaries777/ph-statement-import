@@ -457,14 +457,15 @@ function addWallet(sourceKey) {
   const numbers = rows.map((r) => Number(r.dataset.wallet.split("-")[1] || 1));
   const walletId = `${sourceKey}-${Math.max(...numbers) + 1}`;
 
-  // A copy keeps what was typed: each field goes back to what the page came
-  // with (e.g. the last name from Google), the account's digits to empty
+  // A copy keeps what was typed: each field goes back to what Google gave
+  // (the last name; not the first account's saved value), the account's
+  // digits to empty
   const row = rows[0].cloneNode(true);
   row.dataset.wallet = walletId;
   const select = row.querySelector(".account-select");
   select.dataset.savedAccountId = "";
   select.value = "";
-  row.querySelectorAll("input[data-input]").forEach((input) => { input.value = input.defaultValue; });
+  row.querySelectorAll("input[data-input]").forEach((input) => { input.value = input.dataset.prefill || ""; });
   row.querySelector("input[data-account-input]").value = "";
   if (row.dataset.sharedPassword) {
     // The first row's password inputs open every account's PDF (GoalSave)
