@@ -6,7 +6,10 @@ never import this file; everything YNAB-specific about a transaction is here:
 
     date        - "YYYY-MM-DD"
     payee_name  - who the money went to / came from
-    import_id   - unique id so YNAB skips rows it has already imported
+    import_id   - unique id so YNAB skips rows it has already imported. None for
+                  a receipt (to_ynab_receipt): YNAB then treats it as entered
+                  by the user, and matches the statement's imported row onto
+                  it later (same account and amount, date within 10 days)
     amount      - milliunits (1 peso = 1000), negative = money out, positive = money in
     memo        - free text shown in YNAB
     flag_color  - "red" for a row the parser added, so it gets reviewed
@@ -15,6 +18,8 @@ Usage:
     from statement_etl.ynab_api.format import to_ynab
     ynab_transactions = [to_ynab(t) for t in transactions]
 """
+
+import re
 
 from statement_etl.transaction import Transaction, transaction_ref
 
@@ -85,4 +90,58 @@ def to_ynab(t: Transaction) -> dict:
         memo=t.memo,
         # Rows the parser added aren't on the statement: flag them red for review
         flag_color="red" if t.flagged else None,
+    )
+
+
+def to_ynab_receipt(t: Transaction, cleared: bool) -> dict:
+    """One neutral Transaction from a receipt -> a YNAB transaction dict with no import_id.
+
+    Without an import_id YNAB treats it as entered by the user, so when the
+    statement is imported later, YNAB matches its row onto the receipt
+    instead of adding a second one. `cleared` is for receipts already paid
+    from the account (e.g. GrabPay); others stay "uncleared" until the
+    statement confirms them.
+
+    Transaction(source="grab", key="A-A1RIDE0000001AV", date=date(2026, 12, 6),
+                payee="Grab", amount=Decimal("-225.00"),
+                memo="Standard | Taxi ride, 2.18 km · Grab Ref: A-A1RIDE0000001AV"),
+    cleared=False
+    -> {"date": "2026-12-06",
+        "payee_name": "Grab",
+        "import_id": None,
+        "amount": -225000,
+        "memo": "Standard | Taxi ride, 2.18 km · Grab Ref: A-A1RIDE0000001AV",
+        "flag_color": None,
+        "cleared": "uncleared"}
+    """
+    receipt = ynab_transaction(
+        date=t.date,
+        payee_name=t.payee,
+        amount=t.amount,
+        import_id=None,
+        memo=t.memo,
+        flag_color="red" if t.flagged else None,
+    )
+    receipt["cleared"] = "cleared" if cleared else "uncleared"
+    return receipt
+
+
+# How a receipt's memo ends (see parsers/grab.py): the booking ID, with no
+# import_id to tell the receipt apart from an entry made by hand
+RECEIPT_REF_RE = re.compile(r"Grab Ref: A-[A-Z0-9]+$")
+
+
+def is_receipt(transaction) -> bool:
+    """Is this YNAB transaction (as the SDK returns it) a receipt sent by ph-statement-import?
+
+    Receipts have no import_id and a memo ending "Grab Ref: A-<booking ID>":
+    "Taxi ride · Grab Ref: A-A1RIDE0000001AV" -> True; an entry made by hand,
+    or a statement row (it has an import_id), -> False. So is a receipt YNAB
+    has matched with a statement row (it has a matched_transaction_id): it
+    is the statement's row now.
+    """
+    return (
+        transaction.import_id is None
+        and getattr(transaction, "matched_transaction_id", None) is None
+        and bool(transaction.memo and RECEIPT_REF_RE.search(transaction.memo))
     )

@@ -157,6 +157,8 @@ def ynab_txn(**fields):
         "memo": None,
         "var_date": "2026-10-01",
         "flag_color": None,
+        "cleared": "cleared",  # the SDK's TransactionClearedStatus, a str enum
+        "matched_transaction_id": None,
     }
     return SimpleNamespace(**{**defaults, **fields})
 

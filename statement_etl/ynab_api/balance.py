@@ -9,7 +9,8 @@ How it works:
     1. Read      - get the account's current balance from YNAB, or
                    its balance as of a date, leaving out whatever
                    YNAB has dated after it (e.g. receipts
-                   imported before the statement)                (get_account_balance,
+                   imported before the statement) and receipts
+                   no statement row has matched yet              (get_account_balance,
                                                                   balance_as_of)
     2. New?      - a newly created account has only one
                    transaction: payee "Starting Balance",
@@ -45,6 +46,7 @@ from decimal import Decimal
 import ynab
 
 from statement_etl.ynab_api.client import ynab_client
+from statement_etl.ynab_api.format import is_receipt
 
 # What YNAB puts on the one transaction of a newly created account
 STARTING_BALANCE_PAYEE = "Starting Balance"
@@ -53,6 +55,10 @@ STARTING_BALANCE_CATEGORY = "Inflow: Ready to Assign"
 # get_transactions_by_account() only returns the last year unless given a
 # since_date; this reaches back far enough to see an account's whole history
 ALL_HISTORY = date(1970, 1, 1)
+
+# How far before a balance's date balance_as_of() looks for receipts still
+# uncleared; one left uncleared for longer counts again
+UNCLEARED_RECEIPTS_LOOKBACK = timedelta(days=365)
 
 
 # =============================================================================
@@ -76,25 +82,56 @@ def get_account_balance(plan_id, account_id, access_token=None):
 
 
 def balance_as_of(plan_id, account_id, as_of, access_token=None):
-    """The account's balance in YNAB on the end of day `as_of`: the current
-    balance minus the transactions dated after it.
+    """The account's balance in YNAB on the end of day `as_of`, as a
+    statement ending that day would show it: the current balance minus the
+    transactions dated after it, and minus receipts still uncleared.
+
+    A receipt (format.is_receipt) that is still uncleared is left out
+    whatever its date: no statement row has matched it yet, so the bank
+    hasn't shown the charge. A card often charges a receipt in its next
+    cycle, so counting it would make this statement's check a false
+    mismatch. Once a statement row matches it, the receipt takes the row's
+    cleared status and counts again. GrabPay receipts go in cleared and always
+    count. An uncleared entry made by hand still counts.
 
     Deleted transactions are ignored, and so is the account's "Starting
     Balance" transaction: it is the opening balance, so it counts even though
     YNAB dates a new account's one on the day it was created, which can be
-    after an older statement. For example, a balance of 1,000.00 with a
-    -250.00 transaction dated 2026-12-02 is 1,250.00 as of 2026-11-30.
+    after an older statement.
+
+    Balance 1,000.00, a -250.00 entry dated 2026-12-02, as_of 2026-11-30
+        -> 1,250.00
+    The same, plus an uncleared -363.00 receipt dated 2026-11-20
+        -> 1,613.00 (the receipt is in the 1,000.00 but not on the statement)
 
     as_of is a date; access_token as in get_account_balance().
     Raises ynab.ApiException (or a subclass) if YNAB rejects the request.
     """
+    # 1. The current balance, which counts everything in the account
     current = get_account_balance(plan_id, account_id, access_token)
+    # 2. The transactions from a year before as_of on: those dated after it,
+    #    and receipts that may still be uncleared
     with ynab_client(access_token) as api_client:
-        dated_after = _account_transactions(
-            api_client, plan_id, account_id, as_of + timedelta(days=1)
+        recent = _account_transactions(
+            api_client, plan_id, account_id, as_of - UNCLEARED_RECEIPTS_LOOKBACK
         )
-    later = [t for t in dated_after if not _is_starting_balance(t)]
-    return current - Decimal(sum(t.amount for t in later)) / 1000
+    # 3. Take out what a statement ending on as_of doesn't show
+    left_out = [t for t in recent if _not_in_balance_as_of(t, as_of)]
+    return current - Decimal(sum(t.amount for t in left_out)) / 1000
+
+
+def _not_in_balance_as_of(transaction, as_of):
+    """Does balance_as_of() leave this transaction out? Dated after as_of, or
+    a receipt still uncleared; never the Starting Balance.
+
+    -250.00 dated 2026-12-02, as_of 2026-11-30             -> True
+    uncleared receipt dated 2026-11-20, as_of 2026-11-30   -> True
+    uncleared hand entry dated 2026-11-20                  -> False
+    """
+    if _is_starting_balance(transaction):
+        return False
+    uncleared_receipt = is_receipt(transaction) and transaction.cleared == "uncleared"
+    return transaction.var_date > as_of or uncleared_receipt
 
 
 def _account_transactions(api_client, plan_id, account_id, since_date=None):
@@ -118,17 +155,30 @@ def find_new_account_starting_balance(plan_id, account_id, access_token=None):
     """Is the account newly created? Returns its Starting Balance transaction if
     so, None otherwise.
 
-    New means the account has exactly one transaction, with payee
-    "Starting Balance" and category "Inflow: Ready to Assign".
+    New means that, apart from receipts (ynab_api/format.is_receipt: Grab
+    receipts are added before the first statement), the account has exactly
+    one transaction, with payee "Starting Balance" and category "Inflow:
+    Ready to Assign". An entry made by hand means it is not new.
     """
     with ynab_client(access_token) as api_client:
         # Quick look at the last year first: most accounts are ruled out here
         recent = _account_transactions(api_client, plan_id, account_id)
-        if len(recent) != 1 or not _is_starting_balance(recent[0]):
+        if _only_starting_balance(recent) is None:
             return None
         # Make sure there's nothing older than a year either
         everything = _account_transactions(api_client, plan_id, account_id, ALL_HISTORY)
-    return everything[0] if len(everything) == 1 else None
+    return _only_starting_balance(everything)
+
+
+def _only_starting_balance(transactions):
+    """The Starting Balance transaction if it is the only one that isn't a receipt, else None.
+
+    [Starting Balance, receipt "... Grab Ref: A-A1RIDE0000001AV"] -> the Starting Balance
+    [Starting Balance, "Lunch with friends"]                      -> None
+    []                                                            -> None
+    """
+    others = [t for t in transactions if not is_receipt(t)]
+    return others[0] if len(others) == 1 and _is_starting_balance(others[0]) else None
 
 
 # =============================================================================

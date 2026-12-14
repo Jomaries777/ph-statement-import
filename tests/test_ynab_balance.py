@@ -82,8 +82,9 @@ class BalanceAsOfTest(MockedYnabTest):
             balance.balance_as_of(PLAN_ID, ACCOUNT_ID, date(2026, 11, 30), "token"),
             Decimal("1250.00"),
         )
+        # a year back too, for receipts still uncleared
         self.transactions.get_transactions_by_account.assert_called_once_with(
-            PLAN_ID, ACCOUNT_ID, since_date=date(2026, 12, 1)
+            PLAN_ID, ACCOUNT_ID, since_date=date(2025, 11, 30)
         )
         self.ynab_client.assert_called_with("token")
 
@@ -108,6 +109,52 @@ class BalanceAsOfTest(MockedYnabTest):
         )
         self.assertEqual(
             balance.balance_as_of(PLAN_ID, ACCOUNT_ID, date(2026, 11, 30)), Decimal("1250.00")
+        )
+
+    def receipt(self, **fields):
+        """A card receipt dated inside the statement, its charge not yet matched."""
+        defaults = {
+            "id": "receipt",
+            "amount": -363000,
+            "var_date": date(2026, 11, 20),
+            "memo": "Standard ride, 8.75 km · Grab Ref: A-A1RIDE0000002AV",
+            "cleared": "uncleared",
+        }
+        return ynab_txn(**{**defaults, **fields})
+
+    def test_uncleared_receipt_is_left_out_whatever_its_date(self):
+        # the card charges it in the next cycle, so this statement doesn't
+        # show it: 1,000.00 + 250.00 (dated after) + 363.00 (the receipt)
+        self.in_ynab.append(self.receipt())
+        self.assertEqual(
+            balance.balance_as_of(PLAN_ID, ACCOUNT_ID, date(2026, 11, 30)), Decimal("1613.00")
+        )
+
+    def test_cleared_receipts_count(self):
+        cases = {
+            "GrabPay, sent cleared": self.receipt(cleared="cleared"),
+            "matched with a statement row": self.receipt(
+                cleared="cleared", matched_transaction_id="txn-statement-1"
+            ),
+        }
+        for name, receipt in cases.items():
+            with self.subTest(name):
+                self.in_ynab[2:] = [receipt]
+                self.assertEqual(
+                    balance.balance_as_of(PLAN_ID, ACCOUNT_ID, date(2026, 11, 30)),
+                    Decimal("1250.00"),
+                )
+
+    def test_uncleared_hand_entry_counts(self):
+        self.in_ynab.append(self.receipt(memo="Lunch with friends"))
+        self.assertEqual(
+            balance.balance_as_of(PLAN_ID, ACCOUNT_ID, date(2026, 11, 30)), Decimal("1250.00")
+        )
+
+    def test_uncleared_receipt_dated_after_is_left_out_once(self):
+        self.in_ynab.append(self.receipt(amount=-50000, var_date=date(2026, 12, 5)))
+        self.assertEqual(
+            balance.balance_as_of(PLAN_ID, ACCOUNT_ID, date(2026, 11, 30)), Decimal("1300.00")
         )
 
 
@@ -135,6 +182,19 @@ class FindNewAccountTest(MockedYnabTest):
         deleted = ynab_txn(payee_name="Test Shop", deleted=True)
         self.account_history([STARTING_TXN, deleted], [deleted, STARTING_TXN])
         self.assertIs(self.find(), STARTING_TXN)
+
+    def test_account_with_only_receipts_is_still_new(self):
+        receipts = [
+            ynab_txn(id="r1", memo="Taxi ride · Grab Ref: A-A1RIDE0000001AV"),
+            ynab_txn(id="r2", memo="Food order · Grab Ref: A-A1FOOD0000002AV"),
+        ]
+        self.account_history([STARTING_TXN, *receipts])
+        self.assertIs(self.find(), STARTING_TXN)
+
+    def test_account_with_a_hand_entry_is_not_new(self):
+        hand_entry = ynab_txn(id="hand-1", memo="Lunch with friends")
+        self.account_history([STARTING_TXN, hand_entry])
+        self.assertIsNone(self.find())
 
     def test_not_new(self):
         cases = {
