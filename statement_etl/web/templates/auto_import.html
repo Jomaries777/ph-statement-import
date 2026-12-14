@@ -7,6 +7,37 @@
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
+{#- One Grab payment method's YNAB account: the same select the wallet rows use.
+    `name` is how the page words it ("GCash", "Card ending 1234"). -#}
+{%- macro grab_account_select(name, row) %}
+<select class="account-select" data-saved-account-id="{{ row.account_id }}"
+        aria-label="YNAB account for Grab {{ name }}" disabled>
+  <option value="">Don't import</option>
+  {%- if row.account_id %}
+  <option value="{{ row.account_id }}" selected>{{ row.account_name }}</option>
+  {%- endif %}
+</select>
+{%- endmacro %}
+
+{#- A saved Grab card (or, with an empty `card`, the blank row "+ Add a card" copies) #}
+{%- macro grab_card_row(card) %}
+<tr data-grab="card">
+  <td class="wallet-cell">
+    <div class="input-field">
+      <input type="text" data-grab-last4 aria-label="Card last 4 digits"
+             placeholder="Last 4 digits" value="{{ card.last4 }}"
+             autocomplete="off" inputmode="numeric" maxlength="4">
+      <span class="field-note muted">Card last 4 digits</span>
+    </div>
+  </td>
+  <td class="account-cell">{{ grab_account_select("Card ending " ~ card.last4 if card.last4 else "card", card) }}</td>
+  <td class="test-cell">
+    <button type="button" class="secondary small-btn remove-grab-card-btn"
+            aria-label="Remove this Grab card">Remove</button>
+  </td>
+</tr>
+{%- endmacro %}
+
 <main class="narrow" id="auto-import-main"
       data-enabled="{{ 'true' if enabled else 'false' }}"
       data-gmail-connected="{{ 'true' if gmail_connected else 'false' }}"
@@ -62,6 +93,25 @@
               {%- else %}
               <td class="muted">Not imported</td>
               {%- endif %}
+            </tr>
+            {%- endfor %}
+            {#- Only the Grab rows that are on; the setup view below has them all #}
+            {%- if grab_payments.gcash.enabled %}
+            <tr>
+              <td>Grab · GCash</td>
+              <td><strong>{{ grab_payments.gcash.account_name }}</strong></td>
+            </tr>
+            {%- endif %}
+            {%- if grab_payments.grabpay.enabled %}
+            <tr>
+              <td>Grab · GrabPay Wallet</td>
+              <td><strong>{{ grab_payments.grabpay.account_name }}</strong></td>
+            </tr>
+            {%- endif %}
+            {%- for card in grab_payments.cards if card.enabled %}
+            <tr>
+              <td>Grab · Card ending {{ card.last4 }}</td>
+              <td><strong>{{ card.account_name }}</strong></td>
             </tr>
             {%- endfor %}
           </tbody>
@@ -223,6 +273,41 @@
         number: the statement email names it, so each statement goes to the right account.
         GoTyme's savings statement holds every GoalSave account: add a row for each, up to 5,
         with the last 5 digits of its GoalSave No.</p>
+
+      <!-- Grab e-receipts: one row per way of paying, each to its own YNAB account -->
+      <h3 id="grab-heading">Grab receipts</h3>
+      <p class="small-note muted">Each Grab receipt goes to the account that paid. GCash and card
+        receipts merge with the statement row when it's imported.</p>
+      <div class="table-wrap">
+        <table id="grab-table" data-max-cards="{{ max_grab_cards }}">
+          <thead>
+            <tr><th>Paid with</th><th>YNAB account</th><th></th></tr>
+          </thead>
+          <tbody>
+            <tr data-grab="gcash">
+              <td class="wallet-cell"><strong>GCash</strong></td>
+              <td class="account-cell">{{ grab_account_select("GCash", grab_payments.gcash) }}</td>
+              <td></td>
+            </tr>
+            <tr data-grab="grabpay">
+              <td class="wallet-cell"><strong>GrabPay Wallet</strong></td>
+              <td class="account-cell">{{ grab_account_select("GrabPay Wallet", grab_payments.grabpay) }}</td>
+              <td></td>
+            </tr>
+            {%- for card in grab_payments.cards %}
+            {{ grab_card_row(card) }}
+            {%- endfor %}
+            <tr class="add-wallet-row">
+              <td colspan="3">
+                <button type="button" id="add-grab-card-btn" class="secondary small-btn">+ Add a card</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <template id="grab-card-template">
+        {{ grab_card_row({"last4": "", "account_id": "", "account_name": ""}) }}
+      </template>
       {%- if categorize_available %}
       <!-- Hosted with a Gemini key only (config.CATEGORIZE_AVAILABLE) -->
       <div class="opt-in">

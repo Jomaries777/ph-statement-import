@@ -12,13 +12,15 @@ everything comes from the user's stored settings (store.py):
     process_push(email)       - the one user whose inbox changed. Never raises.
       process_user(user)        1. a fresh Gmail access token
                                 2. renew Gmail push if it ends within a day
-                                3. find_new_emails() for each source with a wallet mapped
+                                3. receipts.find_new_receipts() (Grab e-receipts), and
+                                   find_new_emails() for each source with a wallet mapped
                                    to an account, and the wallet each email is for
                                    (_wallet_for(): with several GCash accounts, the
                                    mobile number the email names)
                                 4. only if there are any: a fresh YNAB access token (save
-                                   YNAB's new refresh token), then process_message() each,
-                                   keeping the progress on the user's document for the page
+                                   YNAB's new refresh token), then receipts.process_receipt()
+                                   each, then process_message() each, keeping the progress
+                                   on the user's document for the page
                                 5. remember when Gmail was checked
         find_new_emails(...)    - search Gmail for the source's statement emails since
                                   the last check, oldest first, skipping emails
@@ -77,7 +79,7 @@ from datetime import UTC, datetime, timedelta
 import ynab
 
 from statement_etl import gemini, pipeline
-from statement_etl.autoimport import gmail, store
+from statement_etl.autoimport import gmail, receipts, store
 from statement_etl.categorize import categorize_transactions
 from statement_etl.parsers.common import PasswordError, StatementError
 from statement_etl.sources import SOURCES, Source, get_source
@@ -244,8 +246,9 @@ def process_user(user: dict) -> int:
     # 2. Keep Gmail push going
     _renew_watch(user, gmail_token)
 
-    # 3. New emails for each source with a wallet mapped to a YNAB account ("Don't
-    #    import" ones are off), each with the wallet it's for
+    # 3. New Grab receipts, then new emails for each source with a wallet mapped to
+    #    a YNAB account ("Don't import" ones are off), each with the wallet it's for
+    new_receipts = receipts.find_new_receipts(user, gmail_token)
     new_emails = []  # (source, wallet id, mapping, Gmail message ID), oldest first per source
     unmatched = 0
     for source_key, wallets in _wallets_by_source(user).items():
@@ -271,18 +274,26 @@ def process_user(user: dict) -> int:
 
     # 4. Only now a fresh YNAB access token. YNAB rotates refresh tokens, and the
     #    old one stops working, so the new one is saved before anything else can fail.
-    if new_emails:
+    recorded_receipts = 0
+    if new_receipts or new_emails:
         ynab_tokens = ynab_oauth.refresh(store.decrypt(user["ynab_refresh_token"]))
         store.save_ynab_tokens(user["sub"], ynab_tokens)
         progress = Progress(
             user["sub"],
-            [
+            [{"source": receipts.SOURCE_KEY, "wallet_name": "Grab", "account_name": ""}]
+            * len(new_receipts)  # receipts first: each is quick and may hold a statement's row
+            + [
                 _progress_email(user, source, wallet_id, mapping)
                 for source, wallet_id, mapping, _msg_id in new_emails
             ],
             categorize=bool(user.get("categorize") and os.environ.get("GEMINI_API_KEY")),
         )
         try:
+            for msg_id in new_receipts:
+                status = receipts.process_receipt(
+                    user, msg_id, gmail_token, ynab_tokens["access_token"], progress
+                )
+                recorded_receipts += status is not None
             for source, wallet_id, mapping, msg_id in new_emails:
                 process_message(
                     user,
@@ -300,7 +311,7 @@ def process_user(user: dict) -> int:
     # 5. Next time, search from here. Not reached if anything above raised, so
     #    the emails since the last check are searched again.
     store.set_last_checked(user["sub"], checked_at)
-    return len(new_emails) + unmatched
+    return len(new_emails) + unmatched + recorded_receipts
 
 
 def _progress_email(user: dict, source, wallet_id: str | None, mapping: dict | None) -> dict:

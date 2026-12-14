@@ -27,7 +27,7 @@ from unittest import mock
 import ynab
 
 from statement_etl import pipeline, sources
-from statement_etl.autoimport import gmail, runner
+from statement_etl.autoimport import gmail, receipts, runner
 from statement_etl.parsers.common import PasswordError
 from tests.e2e import make_pdf
 from tests.fakes import ACCOUNT_ID, ENCRYPTION_KEY, PLAN_ID, FakeStore, ynab_txn
@@ -1097,6 +1097,12 @@ class TestPasswordTest(RunnerTest):
         self.assertEqual(
             (ok, message), (False, "The newest GCash statement email has no PDF attached.")
         )
+
+
+class GrabPaymentsTest(unittest.TestCase):
+    def test_no_saved_value_means_grab_is_off(self):
+        self.assertEqual(receipts.grab_payments({}), {})
+        self.assertEqual(receipts.grab_payments({"grab_payments": ""}), {})
 
 
 if __name__ == "__main__":

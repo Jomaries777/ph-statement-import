@@ -9,6 +9,7 @@ const state = {
   hasSavedYnab: mainEl ? mainEl.dataset.hasSavedYnab === "true" : false,
   ynabConnected: false,
   plans: [],
+  accounts: [],  // the chosen plan's YNAB accounts, for rows added later
   saving: false,
   deleting: false,
 };
@@ -65,6 +66,61 @@ function rowsBySource() {
     bySource.get(row.dataset.source).push(row);
   });
   return bySource;
+}
+
+// Every YNAB account select: the wallet rows' and the Grab rows' (same control)
+function accountSelects() {
+  return Array.from(document.querySelectorAll("#card-mappings .account-select"));
+}
+
+// ---- Grab receipts: one row per way of paying (gcash, grabpay, each card) ----
+
+function grabRows() {
+  return Array.from(document.querySelectorAll("#grab-table tbody tr[data-grab]"));
+}
+
+function grabCardRows() {
+  return grabRows().filter((row) => row.dataset.grab === "card");
+}
+
+function grabLast4(row) {
+  return row.querySelector("input[data-grab-last4]").value.trim();
+}
+
+// One row as the settings POST takes it (grab_payments in auto_import.py)
+function readGrabRow(row) {
+  const select = row.querySelector(".account-select");
+  const opt = select.selectedOptions[0];
+  const enabled = !!select.value;
+  return {
+    enabled,
+    account_id: enabled ? select.value : "",
+    account_name: enabled ? (opt.dataset.accountName || opt.text) : "",
+  };
+}
+
+function grabPayments() {
+  const byPayment = (payment) => readGrabRow(grabRows().find((r) => r.dataset.grab === payment));
+  return {
+    gcash: byPayment("gcash"),
+    grabpay: byPayment("grabpay"),
+    cards: grabCardRows().map((row) => ({ last4: grabLast4(row), ...readGrabRow(row) })),
+  };
+}
+
+// The same checks as the server's (_validate_grab_payments in auto_import.py).
+// Grab rows may share a YNAB account with each other and with the wallets.
+function grabMessage() {
+  const digits = grabCardRows().map(grabLast4);
+  if (digits.some((d) => !/^\d{4}$/.test(d))) return "Card last 4 must be 4 digits.";
+  if (new Set(digits).size < digits.length) return "Two Grab cards have the same last 4 digits.";
+  return "";
+}
+
+// "+ Add a card" stops at the most the server takes (data-max-cards)
+function refreshAddCardButton() {
+  const max = Number($("grab-table").dataset.maxCards);
+  $("add-grab-card-btn").disabled = grabCardRows().length >= max;
 }
 
 function isMapped(row) {
@@ -141,13 +197,19 @@ function refreshState() {
 
   let mappedCount = 0;
   let allInputsFilled = true;
-  let duplicateMessage = walletsMessage();
+  let duplicateMessage = walletsMessage() || grabMessage();
   const seenAccounts = new Map();
+
+  accountSelects().forEach((select) => {
+    select.disabled = !state.ynabConnected || !planId;
+  });
+  // A Grab row that's on counts as a mapping: Grab alone is enough to turn on
+  mappedCount += grabRows().filter((row) => !!row.querySelector(".account-select").value).length;
+  refreshAddCardButton();
 
   walletRows().forEach((row) => {
     const select = row.querySelector(".account-select");
     const testBtn = row.querySelector(".test-btn");
-    select.disabled = !state.ynabConnected || !planId;
     testBtn.disabled = !state.gmailConnected;
 
     const accountId = select.value;
@@ -197,8 +259,8 @@ function setYnabConnected(on, reason) {
   if (!on) {
     state.plans = [];
     $("plan").replaceChildren(new Option("— connect to YNAB first —", ""));
-    walletRows().forEach((row) => {
-      const select = row.querySelector(".account-select");
+    state.accounts = [];
+    accountSelects().forEach((select) => {
       select.replaceChildren(new Option("Don't import", ""));
     });
   }
@@ -248,29 +310,33 @@ async function loadPlans() {
   refreshState();
 }
 
+// The plan's accounts as a select's options, keeping the account it was saved with
+function fillAccountSelect(select) {
+  const savedAccountId = select.dataset.savedAccountId || "";
+  select.replaceChildren(new Option("Don't import", ""));
+  state.accounts.forEach((a) => {
+    const opt = new Option(`${a.name} (${a.type}) – ${a.balance}`, a.id);
+    opt.dataset.accountName = a.name;
+    select.add(opt);
+  });
+  if (savedAccountId && state.accounts.some((a) => a.id === savedAccountId)) {
+    select.value = savedAccountId;
+  }
+}
+
 async function loadAccounts() {
   const planId = $("plan").value;
-  const selects = walletRows().map((r) => r.querySelector(".account-select"));
+  const selects = accountSelects();
   selects.forEach((s) => s.replaceChildren(new Option(planId ? "Loading…" : "Don't import", "")));
   refreshState();
   if (!planId) return;
 
   try {
-    const accounts = await api(`/api/plans/${encodeURIComponent(planId)}/accounts`);
-    selects.forEach((select) => {
-      const savedAccountId = select.dataset.savedAccountId || "";
-      select.replaceChildren(new Option("Don't import", ""));
-      accounts.forEach((a) => {
-        const opt = new Option(`${a.name} (${a.type}) – ${a.balance}`, a.id);
-        opt.dataset.accountName = a.name;
-        select.add(opt);
-      });
-      if (savedAccountId && accounts.some((a) => a.id === savedAccountId)) {
-        select.value = savedAccountId;
-      }
-    });
+    state.accounts = await api(`/api/plans/${encodeURIComponent(planId)}/accounts`);
+    selects.forEach(fillAccountSelect);
     message("plan-msg", "");
   } catch (err) {
+    state.accounts = [];
     selects.forEach((s) => s.replaceChildren(new Option("Don't import", "")));
     if (err.reconnect) setYnabConnected(false, err.message);
     else message("plan-msg", err.message);
@@ -354,6 +420,8 @@ async function saveSettings() {
         plan_name: planName,
         mappings,
         password_inputs: passwordInputs,
+        // always sent: a save without it turns Grab off and forgets its rows
+        grab_payments: grabPayments(),
         // only on the page when the server can categorize
         categorize: !!($("categorize") && $("categorize").checked),
       }),
@@ -421,6 +489,31 @@ function addWallet(sourceKey) {
   refreshState();
 }
 
+// ---- ④ Grab receipts: wiring and "+ Add a card" ------------------------------
+
+function wireGrabRow(row) {
+  row.querySelector(".account-select").addEventListener("change", refreshState);
+  const last4 = row.querySelector("input[data-grab-last4]");
+  if (last4) last4.addEventListener("input", refreshState);
+  const remove = row.querySelector(".remove-grab-card-btn");
+  if (remove) {
+    remove.addEventListener("click", () => {
+      row.remove();
+      refreshState();
+    });
+  }
+}
+
+// A blank card row from the page's template, with this plan's accounts in its select
+function addGrabCard() {
+  const row = $("grab-card-template").content.firstElementChild.cloneNode(true);
+  fillAccountSelect(row.querySelector(".account-select"));
+  $("grab-table").querySelector(".add-wallet-row").before(row);
+  wireGrabRow(row);
+  row.querySelector("input[data-grab-last4]").focus();
+  refreshState();
+}
+
 async function deleteAllData() {
   if (state.deleting) return;
   state.deleting = true;
@@ -449,6 +542,8 @@ async function deleteAllData() {
       row.querySelectorAll("[data-input] + .field-note").forEach((note) => show(note, false));
       message(`test-msg-${row.dataset.wallet}`, "");
     });
+    grabCardRows().forEach((row) => row.remove());
+    grabRows().forEach((row) => { row.querySelector(".account-select").value = ""; });
     refreshState();
     if (res.warning) {
       message("page-msg", "⚠ " + res.warning, "warn");
@@ -545,6 +640,8 @@ if ($("auto-setup-view")) {
   if ($("card-runs")) scheduleRunsRefresh();
 
   walletRows().forEach(wireWalletRow);
+  grabRows().forEach(wireGrabRow);
+  $("add-grab-card-btn").addEventListener("click", addGrabCard);
   document.querySelectorAll(".add-wallet-btn").forEach((btn) => {
     btn.addEventListener("click", () => addWallet(btn.dataset.source));
   });
