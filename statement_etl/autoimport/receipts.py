@@ -17,7 +17,7 @@ runner.process_user() calls these, in its steps 3 and 4, before the statements:
                              4. upload one transaction with no import_id, so YNAB
                                 matches the statement's row onto it later, then
                                 let Gemini pick its category if the user turned
-                                that on (runner._categorize)
+                                that on (runner.categorize_created)
                              5. record the run, with its status
 
 What happens when something fails, the same as for a statement email:
@@ -102,7 +102,7 @@ def process_receipt(
     progress shows each step on the page as it starts (see runner.Progress).
     Raises, recording nothing, when Gmail or YNAB may work next time.
     """
-    received_at = runner._received_at(gmail_token, msg_id)
+    received_at = runner.email_received_at(gmail_token, msg_id)
     progress.next_email(received_at)
     result = {"created": 0, "skipped": 0, "message": ""}
     target = {"account_id": "", "account_name": "", "wallet": SOURCE_KEY, "wallet_name": "Grab"}
@@ -173,11 +173,11 @@ def _import_receipt(user, msg_id, gmail_token, ynab_token, result, target, progr
             [transaction], mapping["account_id"], user["plan_id"], ynab_token
         )
     except ynab.ApiException as e:
-        if runner._try_again_later(e):
+        if runner.try_again_later(e):
             raise  # YNAB is busy or down: nothing recorded, so the next poll tries again
-        result["message"] = f"{runner._reason(e)}."
+        result["message"] = f"{runner.safe_reason(e)}."
         return runner.YNAB_ERROR
     created = uploaded.transactions or []
     result["created"] = len(created)
-    runner._categorize(user, created, ynab_token, result, progress)
+    runner.categorize_created(user, created, ynab_token, result, progress)
     return runner.OK
