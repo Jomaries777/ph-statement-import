@@ -87,6 +87,7 @@ main.narrow { max-width: 920px; }
 #transfer-rules-main td input { min-width: 10em; }
 .no-margin { margin: 0; }
 .no-top-margin { margin-top: 0; }
+#grab-heading { font-size: 15px; margin: 20px 0 0; }
 .spaced-between { justify-content: space-between; }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); display: inline-block; }
 .dot.on { background: var(--ok); }

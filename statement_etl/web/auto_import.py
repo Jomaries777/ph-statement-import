@@ -64,8 +64,9 @@ import google.oauth2.id_token
 from flask import Blueprint, current_app, jsonify, redirect, render_template, request, session
 
 from statement_etl import pipeline
-from statement_etl.autoimport import gmail, runner, store
+from statement_etl.autoimport import gmail, receipts, runner, store
 from statement_etl.categorize import MIN_CONFIDENCE
+from statement_etl.parsers import grab
 from statement_etl.sources import SOURCES
 from statement_etl.web import config, ynab_oauth
 from statement_etl.web.limits import AUTO_IMPORT_LIMIT, limiter
@@ -183,10 +184,14 @@ GOOGLE_ERRORS = {
 RUN_STEPS = (
     (runner.STEP_DOWNLOAD, "Downloading the PDF", "PDF downloaded"),
     (pipeline.STEP_READ, "Reading the statement", "Statement read"),
+    (receipts.STEP_RECEIPT, "Reading the receipt", "Receipt read"),
     (pipeline.STEP_UPLOAD, "Uploading to YNAB", "Uploaded to YNAB"),
     (pipeline.STEP_END_BALANCE, "Checking the balance", "Balance checked"),
     (pipeline.STEP_CATEGORIZE, "Categorizing with Gemini", "Categorized"),
 )
+
+# A Grab receipt has no PDF to download or balance to check
+RECEIPT_STEPS = (receipts.STEP_RECEIPT, pipeline.STEP_UPLOAD, pipeline.STEP_CATEGORIZE)
 
 # Progress not updated for this long belongs to a run that stopped part-way
 # (e.g. Cloud Run restarted). Every step updates it, and a run ends within 60 s.
@@ -209,6 +214,7 @@ RUN_BADGES = {
 # first account, then "gcash-2", "gcash-3", ... for more accounts of one source
 WALLET_ID_RE = re.compile(r"(?P<source>[a-z0-9_]+)(?:-(?P<number>[2-9]|[1-9]\d))?")
 MAX_WALLETS_PER_SOURCE = 5
+CARD_LAST4_RE = re.compile(r"\d{4}")
 
 
 # =============================================================================
@@ -346,6 +352,34 @@ def _wallet_rows(user: dict | None) -> list[dict]:
     return rows
 
 
+def _grab_page_rows(user: dict | None) -> dict:
+    """The saved Grab payments in the shape the settings POST takes, for the page.
+
+    {"gcash": {"account_id": "a1", "account_name": "GCash", "enabled": True},
+     "card:1234": {"account_id": "a2", "account_name": "BPI", "enabled": True}}
+    -> {"gcash": {"enabled": True, "account_id": "a1", "account_name": "GCash"},
+        "grabpay": {"enabled": False, "account_id": "", "account_name": ""},
+        "cards": [{"last4": "1234", "enabled": True, "account_id": "a2",
+                   "account_name": "BPI"}]}
+
+    Nothing saved (or unreadable) shows the same rows, all off.
+    """
+    try:
+        saved = receipts.grab_payments(user) if user else {}
+    except (store.DecryptError, ValueError):
+        saved = {}
+    off = {"enabled": False, "account_id": "", "account_name": ""}
+    return {
+        "gcash": {**off, **saved.get(grab.PAYMENT_GCASH, {})},
+        "grabpay": {**off, **saved.get(grab.PAYMENT_GRABPAY, {})},
+        "cards": [
+            {"last4": payment.removeprefix("card:"), **off, **row}
+            for payment, row in saved.items()
+            if payment.startswith("card:")
+        ],
+    }
+
+
 def _wallet_number(wallet_id: str) -> int:
     """1 for "gcash", 2 for "gcash-2", ...: the order wallets are listed in."""
     match = WALLET_ID_RE.fullmatch(wallet_id)
@@ -468,7 +502,7 @@ def format_progress(progress: dict | None, now: datetime | None = None) -> dict 
 
     format_progress({"emails": [{"source": "gcash", ...}, ...], "index": 0,
                      "step": "upload", "rows": 72, ...})
-    -> {"running": True, "summary": "Importing 1 of 2 new statement emails",
+    -> {"running": True, "summary": "Importing 1 of 2 new emails",
         "rows": [{"state": "running", "steps": [{"label": "PDF downloaded",
                   "state": "done"}, ...], ...}, {"state": "waiting", ...}], ...}
 
@@ -483,11 +517,14 @@ def format_progress(progress: dict | None, now: datetime | None = None) -> dict 
     running = isinstance(updated_at, datetime) and now - updated_at < STALE_PROGRESS
 
     # The current email's steps: done, the one running now, still to do.
-    # Gemini's only for a user who turned it on.
+    # A statement reads a PDF, a Grab receipt an email. Gemini's only for a
+    # user who turned it on.
+    is_receipt = emails[index].get("source") == receipts.SOURCE_KEY
     run_steps = [
         step
         for step in RUN_STEPS
-        if step[0] != pipeline.STEP_CATEGORIZE or progress.get("categorize")
+        if (step[0] in RECEIPT_STEPS if is_receipt else step[0] != receipts.STEP_RECEIPT)
+        and (step[0] != pipeline.STEP_CATEGORIZE or progress.get("categorize"))
     ]
     position = next((n for n, step in enumerate(run_steps) if step[0] == progress["step"]), 0)
     steps = []
@@ -521,9 +558,7 @@ def format_progress(progress: dict | None, now: datetime | None = None) -> dict 
 
     return {
         "running": running,
-        "summary": f"Importing {index + 1} of {len(emails)} new statement emails"
-        if running
-        else "",
+        "summary": f"Importing {index + 1} of {len(emails)} new emails" if running else "",
         "rows": rows,
         "done_steps": position,
         "total_steps": len(run_steps),
@@ -602,6 +637,8 @@ def page():
         plan_name=(user or {}).get("plan_name", ""),
         last_checked=last_checked,
         sources=_wallet_rows(user),
+        grab_payments=_grab_page_rows(user),
+        max_grab_cards=MAX_WALLETS_PER_SOURCE,
         google_error=_google_error_text(request.args.get("google_error")),
         **_recent_imports(user),
     )
@@ -754,6 +791,72 @@ def _clean_wallet_accounts(
     return accounts, None
 
 
+def _clean_grab_row(raw: object, payment: str, label: str) -> tuple[dict | None, str | None]:
+    """One Grab payment method's `{"enabled", "account_id", "account_name"}`, cleaned.
+
+    ({"enabled": True, "account_id": " a1 ", "account_name": "GCash"}, "grabpay", "GrabPay Wallet")
+    -> ({"account_id": "a1", "account_name": "GCash", "enabled": True}, None)
+    An enabled row needs an account; a disabled one is saved with none.
+    """
+    if not isinstance(raw, dict):
+        return None, f"Invalid Grab payment {label}."
+    enabled = raw.get("enabled") is True
+    account_id = account_name = ""
+    if enabled:
+        account_id = str(raw.get("account_id") or "").strip()
+        account_name = str(raw.get("account_name") or "").strip()
+        if not account_id:
+            return None, f"Choose a YNAB account for Grab payments with {label}."
+    return {
+        "account_id": account_id,
+        "account_name": account_name or account_id,
+        "enabled": enabled,
+    }, None
+
+
+def _validate_grab_payments(raw: object) -> tuple[dict | None, str | None]:
+    """Validate the `grab_payments` of a POST /api/auto-import; returns `(cleaned, error_message)`.
+
+    {"gcash": {"enabled": True, "account_id": "a1", "account_name": "GCash"},
+     "cards": [{"last4": "1234", "enabled": True, "account_id": "a2", "account_name": "BPI"}]}
+    -> ({"gcash": {"account_id": "a1", "account_name": "GCash", "enabled": True},
+         "card:1234": {"account_id": "a2", "account_name": "BPI", "enabled": True}}, None)
+
+    Absent (None) means Grab is off: ({}, None). Grab rows may share a YNAB
+    account with each other and with statement wallets: a receipt is one
+    transaction, so there's no balance check to conflict.
+    """
+    if raw is None:
+        return {}, None
+    if not isinstance(raw, dict):
+        return None, "Invalid Grab payments."
+    cleaned = {}
+    for key, payment in (("gcash", grab.PAYMENT_GCASH), ("grabpay", grab.PAYMENT_GRABPAY)):
+        if key in raw:
+            row, err = _clean_grab_row(raw[key], payment, grab.payment_label(payment))
+            if err:
+                return None, err
+            cleaned[payment] = row
+    cards = raw.get("cards") or []
+    if not isinstance(cards, list):
+        return None, "Invalid Grab cards."
+    if len(cards) > MAX_WALLETS_PER_SOURCE:
+        return None, f"At most {MAX_WALLETS_PER_SOURCE} Grab cards."
+    for card in cards:
+        last4 = card.get("last4") if isinstance(card, dict) else None
+        last4 = last4.strip() if isinstance(last4, str) else ""
+        if not CARD_LAST4_RE.fullmatch(last4):
+            return None, "Card last 4 must be 4 digits."
+        payment = grab.card_payment(last4)
+        if payment in cleaned:
+            return None, f"Two Grab cards have the same last 4 digits ({last4})."
+        row, err = _clean_grab_row(card, payment, grab.payment_label(payment))
+        if err:
+            return None, err
+        cleaned[payment] = row
+    return cleaned, None
+
+
 def _validate_settings(body: object) -> tuple[dict | None, str | None]:
     """Validate a POST /api/auto-import payload; returns `(cleaned, error_message)`."""
     if not isinstance(body, dict):
@@ -765,11 +868,14 @@ def _validate_settings(body: object) -> tuple[dict | None, str | None]:
 
     raw_mappings = body.get("mappings")
     raw_inputs = body.get("password_inputs")
-    if not isinstance(raw_mappings, dict) or not raw_mappings:
-        return None, "Map at least one e-wallet to a YNAB account."
+    if not isinstance(raw_mappings, dict):
+        return None, "Map at least one e-wallet or Grab payment method to a YNAB account."
     if raw_inputs is not None and not isinstance(raw_inputs, dict):
         return None, "Invalid password inputs."
     raw_inputs = raw_inputs or {}
+    clean_grab, err = _validate_grab_payments(body.get("grab_payments"))
+    if err:
+        return None, err
 
     # Wallets: "gcash", "gcash-2", ...; each entry names its source (or, saved
     # before there could be several, its id is the source key)
@@ -850,14 +956,15 @@ def _validate_settings(body: object) -> tuple[dict | None, str | None]:
                 "enabled": enabled,
             }
 
-    if not seen_accounts:
-        return None, "Map at least one e-wallet to a YNAB account."
+    if not seen_accounts and not any(row["enabled"] for row in clean_grab.values()):
+        return None, "Map at least one e-wallet or Grab payment method to a YNAB account."
 
     return {
         "plan_id": plan_id,
         "plan_name": plan_name or plan_id,
         "mappings": clean_mappings,
         "password_inputs": clean_inputs,
+        "grab_payments": clean_grab,
         # Gemini categorizes what each import creates; only where the server can
         "categorize": config.CATEGORIZE_AVAILABLE and body.get("categorize") is True,
     }, None
@@ -912,9 +1019,10 @@ def _rotate_ynab_refresh_token(sub: str, user: dict):
 @blueprint.post("/api/auto-import")
 @limiter.limit(AUTO_IMPORT_LIMIT)
 def save_settings():
-    """Save the chosen plan, mappings and password inputs, and turn auto-import on.
+    """Save the chosen plan, mappings, password inputs and Grab payments, and turn auto-import on.
 
-    POST /api/auto-import {"plan_id": "...", "mappings": {...}, "password_inputs": {...}}
+    POST /api/auto-import {"plan_id": "...", "mappings": {...}, "password_inputs": {...},
+                           "grab_payments": {...}}
     -> {"enabled": True}
     """
     user = signed_in_user()
