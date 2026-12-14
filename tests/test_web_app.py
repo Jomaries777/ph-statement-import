@@ -17,6 +17,7 @@ import time
 import unittest
 import urllib.error
 import urllib.parse
+from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest import mock
@@ -940,7 +941,8 @@ class UploadTest(WebTest):
     def setUp(self):
         super().setUp()
         self.new_account = self.patch(pipeline, "new_account_starting_balance", return_value=None)
-        self.balance = self.patch(pipeline, "get_account_balance", return_value=Decimal("500"))
+        # the YNAB balance before the upload, read as of the statement's last day
+        self.balance = self.patch(pipeline, "balance_as_of", return_value=Decimal("500"))
         self.upload = self.patch(
             pipeline,
             "upload_transactions",
@@ -1068,10 +1070,16 @@ class UploadTest(WebTest):
         self.new_account.assert_called_once_with(
             ROWS, ACCOUNT_ID, PLAN_ID, "test-token", source="gcash"
         )
-        self.balance.assert_called_once_with(PLAN_ID, ACCOUNT_ID, "test-token")
+        self.balance.assert_called_once_with(PLAN_ID, ACCOUNT_ID, date(2026, 10, 2), "test-token")
         self.upload.assert_called_once_with(TRANSACTIONS, ACCOUNT_ID, PLAN_ID, "test-token")
         self.end.assert_called_once_with(
-            ROWS, ACCOUNT_ID, PLAN_ID, "test-token", Decimal("500"), source="gcash"
+            ROWS,
+            ACCOUNT_ID,
+            PLAN_ID,
+            "test-token",
+            Decimal("500"),
+            source="gcash",
+            as_of=date(2026, 10, 2),
         )
 
     def test_new_account(self):

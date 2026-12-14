@@ -8,6 +8,7 @@ YNAB is never called: the SDK's API classes are mocked. All data here is made up
 """
 
 import unittest
+from datetime import date
 from decimal import Decimal
 from unittest import mock
 
@@ -54,6 +55,60 @@ class GetAccountBalanceTest(MockedYnabTest):
         )
         self.accounts.get_account_by_id.assert_called_once_with(PLAN_ID, ACCOUNT_ID)
         self.ynab_client.assert_called_once_with("token")
+
+
+class BalanceAsOfTest(MockedYnabTest):
+    """Account balance 1000.00, with a -250.00 transaction dated 2026-12-02 and
+    a 100.00 one dated 2026-11-30."""
+
+    def setUp(self):
+        super().setUp()
+        self.accounts.get_account_by_id.return_value = response(
+            account=ynab_account(balance=1000000)
+        )
+        self.in_ynab = [
+            ynab_txn(id="before", amount=100000, var_date=date(2026, 11, 30)),
+            ynab_txn(id="after", amount=-250000, var_date=date(2026, 12, 2)),
+        ]
+
+        def transactions_since(plan_id, account_id, since_date=None):
+            # like YNAB: only the transactions on or after since_date
+            return response(transactions=[t for t in self.in_ynab if t.var_date >= since_date])
+
+        self.transactions.get_transactions_by_account.side_effect = transactions_since
+
+    def test_balance_as_of_leaves_out_later_transactions(self):
+        self.assertEqual(
+            balance.balance_as_of(PLAN_ID, ACCOUNT_ID, date(2026, 11, 30), "token"),
+            Decimal("1250.00"),
+        )
+        self.transactions.get_transactions_by_account.assert_called_once_with(
+            PLAN_ID, ACCOUNT_ID, since_date=date(2026, 12, 1)
+        )
+        self.ynab_client.assert_called_with("token")
+
+    def test_balance_as_of_ignores_deleted_transactions(self):
+        self.in_ynab.append(
+            ynab_txn(id="gone", amount=-999000, var_date=date(2026, 12, 3), deleted=True)
+        )
+        self.assertEqual(
+            balance.balance_as_of(PLAN_ID, ACCOUNT_ID, date(2026, 11, 30)), Decimal("1250.00")
+        )
+
+    def test_balance_as_of_counts_the_starting_balance_whenever_it_is_dated(self):
+        # a new account's Starting Balance is dated the day it was created
+        self.in_ynab.append(
+            ynab_txn(
+                id="start",
+                amount=400000,
+                var_date=date(2026, 12, 14),
+                payee_name="Starting Balance",
+                category_name="Inflow: Ready to Assign",
+            )
+        )
+        self.assertEqual(
+            balance.balance_as_of(PLAN_ID, ACCOUNT_ID, date(2026, 11, 30)), Decimal("1250.00")
+        )
 
 
 class FindNewAccountTest(MockedYnabTest):
@@ -138,9 +193,10 @@ class CompareBalanceTest(unittest.TestCase):
 
 
 class CheckStartingBalanceTest(unittest.TestCase):
-    def check(self, starting_txn):
+    def check(self, starting_txn, as_of=None):
         with (
             mock.patch.object(balance, "get_account_balance", return_value=Decimal("100")) as get,
+            mock.patch.object(balance, "balance_as_of", return_value=Decimal("80")) as as_of_fn,
             mock.patch.object(
                 balance, "find_new_account_starting_balance", return_value=starting_txn
             ) as find,
@@ -153,10 +209,21 @@ class CheckStartingBalanceTest(unittest.TestCase):
                 "token",
                 already_in_ynab=1,
                 to_upload=2,
+                as_of=as_of,
             )
-        get.assert_called_once_with(PLAN_ID, ACCOUNT_ID, "token")
         find.assert_called_once_with(PLAN_ID, ACCOUNT_ID, "token")
+        if as_of is None:
+            get.assert_called_once_with(PLAN_ID, ACCOUNT_ID, "token")
+            as_of_fn.assert_not_called()
+        else:
+            as_of_fn.assert_called_once_with(PLAN_ID, ACCOUNT_ID, as_of, "token")
+            get.assert_not_called()
         return check
+
+    def test_as_of_compares_the_balance_on_that_day(self):
+        check = self.check(None, as_of=date(2026, 10, 31))
+        self.assertEqual(check["ynab_before"], Decimal("80"))
+        self.assertEqual(check["ynab_after"], Decimal("829.50"))
 
     def test_existing_account(self):
         check = self.check(None)
@@ -166,6 +233,25 @@ class CheckStartingBalanceTest(unittest.TestCase):
         self.assertFalse(check["matches"])
         self.assertIsNone(check["new_account"])
         self.assertEqual((check["already_in_ynab"], check["to_upload"]), (1, 2))
+
+    def test_rows_already_in_ynab_still_count_towards_the_balance_after(self):
+        # statement: starts at 500, 1 of its 2 rows (-250.50 and 1,000.00) is already
+        # in YNAB; the YNAB balance as of the day before it starts is 500.00
+        with (
+            mock.patch.object(balance, "balance_as_of", return_value=Decimal("500")),
+            mock.patch.object(balance, "find_new_account_starting_balance", return_value=None),
+        ):
+            check = balance.check_starting_balance(
+                Decimal("500"),
+                Decimal("749.50"),  # both rows
+                ACCOUNT_ID,
+                PLAN_ID,
+                already_in_ynab=1,
+                to_upload=1,
+                as_of=date(2026, 9, 30),
+            )
+        self.assertEqual(check["ynab_after"], Decimal("1249.50"))  # the ending balance
+        self.assertTrue(check["matches"])
 
     def test_new_account(self):
         check = self.check(ynab_txn(amount=100000))

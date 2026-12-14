@@ -21,7 +21,9 @@ How it works:
                                                                   convert.rows_to_transactions,
                                                                   ynab_api.format.to_ynab)
     4. Start      - before the upload, the YNAB account balance
-                    should equal the statement's starting
+                    (as of the day before the first transaction,
+                    so later entries such as receipts don't
+                    count) should equal the statement's starting
                     balance; a warning only, the upload goes on  (starting_balance_check ->
                                                                   ynab_api.balance.check_starting_balance)
                     A newly created YNAB account (only its
@@ -37,7 +39,8 @@ How it works:
                                                                   ynab_api.transfers.apply_transfers)
     6. End        - after the upload, the YNAB account balance
                     should equal the statement's ending
-                    balance; a warning only, adjust in YNAB      (ending_balance_check ->
+                    balance (as of the last transaction's date);
+                    a warning only, adjust in YNAB               (ending_balance_check ->
                                                                   ynab_api.client.check_ending_balance)
     7. Output     - print each step (STEP 1 to STEP 4)           (run_pipeline, _print_table)
 
@@ -82,6 +85,7 @@ import argparse
 import os
 import sys
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 from decimal import Decimal
 
 import ynab
@@ -91,6 +95,7 @@ from statement_etl.convert import rows_to_transactions
 from statement_etl.parsers.common import StatementError
 from statement_etl.sources import DEFAULT_SOURCE, SOURCES, get_source
 from statement_etl.ynab_api.balance import (
+    balance_as_of,
     balance_check_message,
     check_starting_balance,
     get_account_balance,
@@ -213,6 +218,23 @@ def upload_transactions(transactions, account_id, plan_id, access_token=None):
     return import_transactions(transactions, account_id, plan_id, access_token)
 
 
+def statement_dates(transactions):
+    """The first and last date of the statement's YNAB transactions, which the
+    balance checks use to read the YNAB balance as of those days.
+
+    transactions - list of dicts from ynab_api.format.to_ynab()
+
+    [{"date": "2026-10-02", ...}, {"date": "2026-10-01", ...}]
+        -> (date(2026, 10, 1), date(2026, 10, 2))
+    Returns None when there are none: with nothing to date the statement by,
+    the checks keep using the whole YNAB balance.
+    """
+    if not transactions:
+        return None
+    dates = [date.fromisoformat(t["date"]) for t in transactions]
+    return min(dates), max(dates)
+
+
 def starting_balance_check(
     rows,
     transactions,
@@ -227,11 +249,13 @@ def starting_balance_check(
 
     rows and transactions are from parse_statement(). Transactions YNAB
     already has (ynab_api.client.find_already_imported) are skipped on upload, so
-    the expected "YNAB balance AFTER upload" adds only the others, and the
-    check says "X transactions already in YNAB. Only Y will be uploaded."
+    the check says "X transactions already in YNAB. Only Y will be uploaded."
     transfers is as in import_statement(): a transfer whose other side YNAB
     already has counts as already in YNAB too, and a transfer fee split off
     it (Source.transfer_fee) is still uploaded.
+    The YNAB balance is read as of the day before the first transaction, so
+    entries YNAB has from the statement's period on (e.g. receipts) don't
+    count; with no transactions it is the whole balance.
     Returns the check dict from
     ynab_api.balance.check_starting_balance(); describe it with
     ynab_api.balance.balance_check_message(). A mismatch is a warning only.
@@ -246,17 +270,21 @@ def starting_balance_check(
     to_send, other_side_in_ynab = apply_transfers(
         transactions, transfers, account_id, plan_id, access_token, fee=src.transfer_fee
     )
+    dates = statement_dates(transactions)
+    as_of = dates[0] - timedelta(days=1) if dates else None
     already = find_already_imported(to_send, account_id, plan_id, access_token) | other_side_in_ynab
     to_upload = [t for t in to_send if t["import_id"] not in already]
-    upload_total = Decimal(sum(t["amount"] for t in to_upload)) / 1000
+    # all of them, even the ones already in YNAB: the balance as of the statement's end
+    statement_total = Decimal(sum(t["amount"] for t in to_send)) / 1000
     check = check_starting_balance(
         starting,
-        upload_total,
+        statement_total,
         account_id,
         plan_id,
         access_token,
         already_in_ynab=len(already),
         to_upload=len(to_upload),
+        as_of=as_of,
     )
     check["unlinked_transfers"] = unlinked(transfers, transactions, other_side_in_ynab)
     return check
@@ -277,17 +305,26 @@ def new_account_starting_balance(
 
 
 def ending_balance_check(
-    rows, account_id, plan_id, access_token=None, ynab_before=None, source=DEFAULT_SOURCE
+    rows,
+    account_id,
+    plan_id,
+    access_token=None,
+    ynab_before=None,
+    source=DEFAULT_SOURCE,
+    as_of=None,
 ):
     """ph-statement-import step, after the upload: compare the YNAB account
     balance with the statement's ending balance.
 
-    ynab_before is the YNAB balance just before the upload, for the warning.
+    as_of is the date of the statement's last transaction: the YNAB balance is
+    read as of then, so later entries (e.g. receipts) don't count (None: the
+    whole balance). ynab_before is the YNAB balance just before the upload,
+    for the warning, read as of the same date (import_statement() does).
     Same as starting_balance_check(), using ynab_api.client.check_ending_balance().
     Any adjustment in YNAB is up to the user.
     """
     ending = get_source(source).statement_balances(rows)["ending"]
-    return check_ending_balance(ending, account_id, plan_id, access_token, ynab_before)
+    return check_ending_balance(ending, account_id, plan_id, access_token, ynab_before, as_of)
 
 
 @dataclass
@@ -295,7 +332,9 @@ class ImportResult:
     """What import_statement() did, for the caller to show or record."""
 
     new_account: dict | None  # {"from", "to"} if a new account's Starting Balance was set
-    ynab_before: Decimal  # YNAB account balance just before the upload, in pesos
+    # YNAB account balance just before the upload, in pesos, as of the
+    # statement's last day (like the ending check)
+    ynab_before: Decimal
     created: list  # YNAB TransactionDetail objects that were created
     # Transactions YNAB already had, so not created again: the same import_id,
     # or a transfer whose other side YNAB added on an earlier import
@@ -353,8 +392,15 @@ def import_statement(
         rows, account_id, plan_id, access_token, source=source
     )
 
-    # 2. YNAB balance just before the upload, for the ending-balance message
-    ynab_before = get_account_balance(plan_id, account_id, access_token)
+    # 2. YNAB balance just before the upload, for the ending-balance message:
+    #    as of the statement's last day, like step 5, so the message's "before"
+    #    and "after" leave out the same later entries (the whole balance when
+    #    there are no transactions to date the statement by)
+    dates = statement_dates(transactions)
+    if dates:
+        ynab_before = balance_as_of(plan_id, account_id, dates[1], access_token)
+    else:
+        ynab_before = get_account_balance(plan_id, account_id, access_token)
 
     # 3. Rows a transfer rule matched become YNAB transfers, with any transfer
     #    fee split off; the ones YNAB already has as the other side of a
@@ -376,12 +422,19 @@ def import_statement(
         created = uploaded.transactions or []
         duplicates = uploaded.duplicate_import_ids or []
 
-    # 5. YNAB balance after the upload vs. the statement's ending balance
+    # 5. YNAB balance after the upload vs. the statement's ending balance,
+    #    as of the statement's last day
     report(STEP_END_BALANCE, {})
     ending_check, ending_error = None, None
     try:
         ending_check = ending_balance_check(
-            rows, account_id, plan_id, access_token, ynab_before, source=source
+            rows,
+            account_id,
+            plan_id,
+            access_token,
+            ynab_before,
+            source=source,
+            as_of=dates[1] if dates else None,
         )
     except ynab.ApiException as e:
         ending_error = e
