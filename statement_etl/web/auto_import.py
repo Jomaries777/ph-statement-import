@@ -264,8 +264,12 @@ def auto_import_sources() -> list:
     return [source for source in SOURCES.values() if source.email_query]
 
 
-def _input_spec(input_name: str, user: dict | None) -> dict:
-    """Template metadata for one field in `Source.password_inputs`."""
+def _input_spec(input_name: str, user: dict | None, saved: str = "") -> dict:
+    """Template metadata for one field in `Source.password_inputs`.
+
+    Its value is the one `saved` for the wallet, else what Google gave (the
+    last name), so "Edit mappings" shows what was saved instead of blanks.
+    """
     default_label = input_name.replace("_", " ").capitalize()
     base = INPUT_FIELDS.get(
         input_name,
@@ -289,8 +293,11 @@ def _input_spec(input_name: str, user: dict | None) -> dict:
         # Checked in the browser too, before saving (static/auto_import.js)
         "pattern": base["pattern"].pattern if base.get("pattern") else "",
         "pattern_error": base.get("pattern_error", ""),
-        "value": prefill_value,
-        "note": base.get("prefill_note", "") if prefill_value else "",
+        "value": saved or prefill_value,
+        "note": base.get("prefill_note", "") if prefill_value and not saved else "",
+        # "+ Add another account" starts its copy of the row from this, not
+        # from the first account's saved value (static/auto_import.js)
+        "prefill": prefill_value,
     }
 
 
@@ -320,7 +327,8 @@ def _wallet_rows(user: dict | None) -> list[dict]:
         for wallet_id in sorted(wallet_ids or [source.key], key=_wallet_number):
             mapping = mappings.get(wallet_id) or {}
             enabled = bool(mapping.get("enabled"))
-            account = _saved_account(user, source, wallet_id)
+            saved = _saved_inputs(user, wallet_id)
+            account = saved.get(source.account_input, "") if source.account_input else ""
             rows.append(
                 {
                     "wallet_id": wallet_id,
@@ -340,7 +348,10 @@ def _wallet_rows(user: dict | None) -> list[dict]:
                         if source.account_input
                         else None
                     ),
-                    "inputs": [_input_spec(name, user) for name in source.password_inputs],
+                    "inputs": [
+                        _input_spec(name, user, saved.get(name, ""))
+                        for name in source.password_inputs
+                    ],
                     "password_hint": _password_hint(source),
                     # Asked on the first row only; the others say so instead
                     "shared_password": source.shared_password,
@@ -386,14 +397,17 @@ def _wallet_number(wallet_id: str) -> int:
     return int(match.group("number")) if match and match.group("number") else 1
 
 
-def _saved_account(user: dict | None, source, wallet_id: str) -> str:
-    """The account_input value saved for a wallet, or "" (also if it can't be read)."""
-    if not user:
-        return ""
+def _saved_inputs(user: dict | None, wallet_id: str) -> dict:
+    """The inputs saved for a wallet, decrypted: its password inputs and its
+    account_input, e.g. {"last_name": "Dela Cruz", "mobile_last4": "1234"};
+    {} if there are none (also if they can't be read)."""
+    stored = ((user or {}).get("password_inputs") or {}).get(wallet_id)
+    if not stored:
+        return {}
     try:
-        return runner.wallet_account(user, source, wallet_id)
+        return json.loads(store.decrypt(stored))
     except (store.DecryptError, ValueError):
-        return ""
+        return {}
 
 
 def _format_time(when: datetime | None, fmt: str = "%b %d, %I:%M %p") -> str:

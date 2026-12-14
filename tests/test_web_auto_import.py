@@ -376,6 +376,32 @@ class PageViewTest(AutoImportWebTest):
         self.assertIn("date of birth as DDMmmYYYY + last 6 of mobile", card)
         self.assertIn("date of birth as YYYYMMDD", row("bpi_credit_card"))
 
+    def test_edit_shows_the_saved_password_inputs(self):
+        # "Edit mappings" must not lose what was saved: each field shows the
+        # saved value, ahead of the last name from Google
+        mapping = {"account_id": ACCOUNT_ID, "account_name": "GCash", "enabled": True}
+        self.sign_in_google(
+            enabled=True,
+            plan_id=PLAN_ID,
+            mappings={"gcash": mapping, "gotyme": {**mapping, "account_id": "acct-2"}},
+            password_inputs={
+                "gcash": {"last_name": "Santos", "mobile_last4": "1234"},
+                "gotyme": {"birth_date": "1990-05-15"},
+            },
+        )
+        html = self.client.get("/auto-import").data.decode()
+
+        def row(wallet):
+            return html.split(f'<tr data-wallet="{wallet}"', 1)[1].split("</tr>", 1)[0]
+
+        gcash = row("gcash")
+        self.assertRegex(gcash, r'data-input="last_name"[^>]*value="Santos"')
+        self.assertRegex(gcash, r'data-input="mobile_last4"[^>]*value="1234"')
+        self.assertNotIn("from Google · edit", gcash)
+        # "+ Add another GCash account" starts from Google's last name, not this account's
+        self.assertRegex(gcash, r'data-input="last_name"[^>]*data-prefill="Dela Cruz"')
+        self.assertRegex(row("gotyme"), r'data-input="birth_date"[^>]*value="1990-05-15"')
+
     def test_active_view_shows_newest_20_runs_and_status_badges(self):
         self.sign_in_google(
             enabled=True,
