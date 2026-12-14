@@ -561,7 +561,7 @@ class GoalSaveTest(RunnerTest):
         self.add_goalsave_user()
         self.gmail.add("msg-g", query=GOTYME_QUERY, attachments=[SAVINGS_PDF])
 
-        with mock.patch.object(runner, "_categorize") as categorize:
+        with mock.patch.object(runner, "categorize_created") as categorize:
             runner.poll_all()
 
         categorize.assert_called_once()

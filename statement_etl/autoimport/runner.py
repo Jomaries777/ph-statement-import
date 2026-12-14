@@ -139,8 +139,12 @@ def user_id(user: dict) -> str:
     return hashlib.sha256(user["sub"].encode()).hexdigest()[:12]
 
 
-def _reason(e: Exception) -> str:
-    """Why something failed, safe to log: no tokens, email addresses or statement text."""
+def safe_reason(e: Exception) -> str:
+    """Why something failed, safe to log: no tokens, email addresses or statement text.
+
+    ynab.ApiException(status=429) -> "YNAB returned HTTP 429"
+    KeyError("plan_id")           -> "KeyError"
+    """
     if isinstance(e, gmail.GmailError):  # its message is Google's error, never a token
         return str(e)
     if isinstance(e, ynab.ApiException):  # its str() has YNAB's whole response
@@ -150,8 +154,12 @@ def _reason(e: Exception) -> str:
     return type(e).__name__
 
 
-def _try_again_later(e: ynab.ApiException) -> bool:
-    """True for a YNAB error that may pass: busy (429) or down (5xx)."""
+def try_again_later(e: ynab.ApiException) -> bool:
+    """True for a YNAB error that may pass: busy (429) or down (5xx).
+
+    ynab.ApiException(status=503) -> True
+    ynab.ApiException(status=400) -> False
+    """
     return e.status == 429 or (e.status or 0) >= 500
 
 
@@ -183,7 +191,7 @@ def _poll_all(counts: dict) -> dict:
     try:
         users = store.list_enabled_users()
     except Exception as e:
-        log.error("Auto-import: couldn't read the users (%s).", _reason(e))
+        log.error("Auto-import: couldn't read the users (%s).", safe_reason(e))
         return counts
 
     for user in sorted(users, key=lambda u: u.get("last_checked") or _NEVER):
@@ -195,7 +203,7 @@ def _poll_all(counts: dict) -> dict:
             counts["runs"] += process_user(user)
         except Exception as e:  # one user's problem doesn't stop the others
             counts["failed"] += 1
-            log.warning("Auto-import user %s failed: %s.", user_id(user), _reason(e))
+            log.warning("Auto-import user %s failed: %s.", user_id(user), safe_reason(e))
 
     log.info("Auto-import poll: %s", counts)
     return counts
@@ -217,7 +225,7 @@ def process_push(email_address: str) -> str:
             # A few reads: only the users with auto-import on
             users = store.list_enabled_users()
         except Exception as e:
-            log.error("Auto-import push: couldn't read the users (%s).", _reason(e))
+            log.error("Auto-import push: couldn't read the users (%s).", safe_reason(e))
             return PUSH_FAILED
         user = next((u for u in users if (u.get("email") or "").strip().casefold() == wanted), None)
         if user is None:
@@ -225,7 +233,7 @@ def process_push(email_address: str) -> str:
         try:
             runs = process_user(user)
         except Exception as e:  # the next poll tries again
-            log.warning("Auto-import push for user %s failed: %s.", user_id(user), _reason(e))
+            log.warning("Auto-import push for user %s failed: %s.", user_id(user), safe_reason(e))
             return PUSH_FAILED
         log.info("Auto-import push: user %s, %s runs.", user_id(user), runs)
         return PUSH_DONE
@@ -409,7 +417,7 @@ def _record_no_wallet(user: dict, msg_id: str, source, account: str | None, gmai
         account_name="",
         wallet_name=source.wallet_name(account),
         status=NO_WALLET,
-        received_at=_received_at(gmail_token, msg_id),
+        received_at=email_received_at(gmail_token, msg_id),
         created=0,
         skipped=0,
         message=message,
@@ -458,7 +466,7 @@ def process_message(
     progress shows each step on the page as it starts (see Progress).
     Raises, recording nothing, when Gmail or YNAB may work next time.
     """
-    received_at = _received_at(gmail_token, msg_id)
+    received_at = email_received_at(gmail_token, msg_id)
     progress.next_email(received_at)
     result = {"created": 0, "skipped": 0, "message": ""}
     if source.account_column:  # several accounts: each entry in result["accounts"] says where
@@ -508,7 +516,7 @@ def _import_email(
         user, source, mapping, rows, transactions, ynab_token, result, progress
     )
     if status != YNAB_ERROR:
-        _categorize(user, created, ynab_token, result, progress)
+        categorize_created(user, created, ynab_token, result, progress)
     return status
 
 
@@ -585,7 +593,7 @@ def _import_accounts(user, msg_id, source, gmail_token, ynab_token, result, prog
     if transfers:
         result["transfers"] = transfers
     # One Gemini call for the whole email, within one deadline
-    _categorize(user, created, ynab_token, result, progress)
+    categorize_created(user, created, ynab_token, result, progress)
     return next((entry["status"] for entry in entries if entry["status"] != OK), OK)
 
 
@@ -652,9 +660,9 @@ def _import_rows(
             transfers=transfers,
         )
     except ynab.ApiException as e:
-        if _try_again_later(e):
+        if try_again_later(e):
             raise  # YNAB is busy or down: nothing recorded, so the next poll tries again
-        result["message"] = f"{_reason(e)}."
+        result["message"] = f"{safe_reason(e)}."
         return YNAB_ERROR, []
 
     result["created"] = len(imported.created)
@@ -684,10 +692,14 @@ def own_accounts(user: dict) -> dict[str, list[str]]:
     }
 
 
-def _categorize(user, created, ynab_token, result, progress) -> None:
+def categorize_created(user, created, ynab_token, result, progress) -> None:
     """Step 4, after the import: Gemini picks categories for what it created,
     if the user turned it on. Fills in result["categorized"], or
     result["categorize_error"]; never fails the import, which is done.
+
+    created - YNAB TransactionDetails the import just made (ImportResult.created)
+    categorize_created(user, created, ynab_token, result, progress)
+        -> result["categorized"] = 3, or result["categorize_error"] = "YNAB returned HTTP 400."
 
     Each outcome is logged, because none of it shows in the run log's Result."""
     api_key = os.environ.get("GEMINI_API_KEY")
@@ -717,7 +729,7 @@ def _categorize(user, created, ynab_token, result, progress) -> None:
     except gemini.GeminiError as e:  # its message never has the key in it
         result["categorize_error"] = str(e)
     except ynab.ApiException as e:
-        result["categorize_error"] = f"{_reason(e)}."
+        result["categorize_error"] = f"{safe_reason(e)}."
     if "categorize_error" in result:
         log.warning(
             "Auto-import categorize: user %s, failed: %s",
@@ -787,8 +799,12 @@ class Progress:
         return int((datetime.now(UTC) - self.record["started_at"]).total_seconds())
 
 
-def _received_at(gmail_token: str, msg_id: str) -> datetime | None:
-    """When Gmail received the email, for the run log; None if Gmail doesn't say."""
+def email_received_at(gmail_token: str, msg_id: str) -> datetime | None:
+    """When Gmail received the email, for the run log; None if Gmail doesn't say.
+
+    email_received_at(token, "18c2f0") -> datetime(2026, 10, 30, 1, 2, tzinfo=UTC)
+    (Gmail's "internalDate": "1793322120000", in epoch milliseconds)
+    """
     internal_date = gmail.get_message(gmail_token, msg_id).get("internalDate")  # epoch ms, as text
     if not internal_date:
         return None
@@ -809,7 +825,7 @@ def _renew_watch(user: dict, gmail_token: str) -> None:
         expires = gmail.watch(gmail_token, topic)
     except gmail.GmailError as e:  # the next poll tries again; importing still works
         log.warning(
-            "Auto-import user %s: couldn't start Gmail push: %s.", user_id(user), _reason(e)
+            "Auto-import user %s: couldn't start Gmail push: %s.", user_id(user), safe_reason(e)
         )
         return
     store.save_user(user["sub"], gmail_watch_expires=expires)
@@ -845,7 +861,7 @@ def start_watch(user: dict) -> None:
         gmail_token = gmail.refresh_access_token(store.decrypt(user["gmail_refresh_token"]))
     except (gmail.GmailError, store.DecryptError) as e:
         log.warning(
-            "Auto-import user %s: couldn't start Gmail push: %s.", user_id(user), _reason(e)
+            "Auto-import user %s: couldn't start Gmail push: %s.", user_id(user), safe_reason(e)
         )
         return
     _renew_watch({**user, "gmail_watch_expires": None}, gmail_token)
