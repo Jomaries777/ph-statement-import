@@ -21,9 +21,18 @@ from statement_etl import pipeline
 from statement_etl.convert import rows_to_transactions
 from statement_etl.parsers.common import StatementError
 from statement_etl.sources import SOURCES
+from statement_etl.ynab_api import balance, client
 from statement_etl.ynab_api.balance import compare_balance
 from statement_etl.ynab_api.format import to_ynab
-from tests.fakes import ACCOUNT_ID, PLAN_ID, gcash_row, ynab_txn
+from tests.fakes import (
+    ACCOUNT_ID,
+    PLAN_ID,
+    fake_client,
+    gcash_row,
+    response,
+    ynab_account,
+    ynab_txn,
+)
 from tests.test_parsers_gotyme_goalsave import TWO_ACCOUNT_ROWS
 
 ROWS = [
@@ -156,12 +165,13 @@ class BalanceStepsTest(unittest.TestCase):
         find.assert_called_once_with(TRANSACTIONS, ACCOUNT_ID, PLAN_ID, "token")
         check.assert_called_once_with(
             Decimal("500.00"),  # statement starting balance
-            Decimal("-250.5"),  # only the payment will be uploaded
+            Decimal("749.5"),  # every transaction, the one already in YNAB too
             ACCOUNT_ID,
             PLAN_ID,
             "token",
             already_in_ynab=1,
             to_upload=1,
+            as_of=date(2026, 9, 30),  # the day before the first transaction
         )
 
     def test_starting_balance_check_with_nothing_in_ynab(self):
@@ -171,7 +181,15 @@ class BalanceStepsTest(unittest.TestCase):
         ):
             pipeline.starting_balance_check(ROWS, TRANSACTIONS, ACCOUNT_ID, PLAN_ID)
         self.assertEqual(check.call_args.args[1], Decimal("749.5"))
-        self.assertEqual(check.call_args.kwargs, {"already_in_ynab": 0, "to_upload": 2})
+        self.assertEqual(
+            check.call_args.kwargs,
+            {"already_in_ynab": 0, "to_upload": 2, "as_of": date(2026, 9, 30)},
+        )
+
+    def test_starting_balance_check_without_transactions_uses_the_whole_balance(self):
+        with mock.patch.object(pipeline, "check_starting_balance") as check:
+            pipeline.starting_balance_check(ROWS, [], ACCOUNT_ID, PLAN_ID)
+        self.assertIsNone(check.call_args.kwargs["as_of"])
 
     def test_new_account_starting_balance(self):
         with mock.patch.object(
@@ -185,12 +203,98 @@ class BalanceStepsTest(unittest.TestCase):
     def test_ending_balance_check(self):
         with mock.patch.object(pipeline, "check_ending_balance", return_value="check") as check:
             result = pipeline.ending_balance_check(
-                ROWS, ACCOUNT_ID, PLAN_ID, "token", Decimal("10")
+                ROWS, ACCOUNT_ID, PLAN_ID, "token", Decimal("10"), as_of=date(2026, 10, 2)
             )
         self.assertEqual(result, "check")
         check.assert_called_once_with(
-            Decimal("1249.50"), ACCOUNT_ID, PLAN_ID, "token", Decimal("10")
+            Decimal("1249.50"), ACCOUNT_ID, PLAN_ID, "token", Decimal("10"), date(2026, 10, 2)
         )
+
+    def test_statement_dates(self):
+        self.assertEqual(
+            pipeline.statement_dates(TRANSACTIONS), (date(2026, 10, 1), date(2026, 10, 2))
+        )
+        self.assertIsNone(pipeline.statement_dates([]))
+
+
+class BalancesAsOfTheStatementTest(unittest.TestCase):
+    """The checks against a fake YNAB account that also holds entries dated
+    outside the statement (e.g. Grab receipts). Only the account's SDK calls
+    are mocked, so the dates really reach the YNAB reads."""
+
+    def setUp(self):
+        self.entries = []  # what the fake YNAB account holds besides the statement
+        self.balance = 0  # the account's balance in milliunits
+        accounts, transactions = mock.MagicMock(), mock.MagicMock()
+        accounts.get_account_by_id.side_effect = lambda *a: response(
+            account=ynab_account(balance=self.balance)
+        )
+        transactions.get_transactions_by_account.side_effect = (
+            lambda plan_id, account_id, since_date=None: response(
+                transactions=[
+                    t for t in self.entries if since_date is None or t.var_date >= since_date
+                ]
+            )
+        )
+        for module in (balance, client):
+            for target, name, api in (
+                (ynab, "AccountsApi", accounts),
+                (ynab, "TransactionsApi", transactions),
+            ):
+                patcher = mock.patch.object(target, name, return_value=api)
+                patcher.start()
+                self.addCleanup(patcher.stop)
+            patcher = mock.patch.object(module, "ynab_client", return_value=fake_client())
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        # nothing is already imported, and the upload itself is not under test
+        for name, value in (("find_already_imported", set()), ("apply_transfers", None)):
+            patcher = mock.patch.object(pipeline, name)
+            mocked = patcher.start()
+            self.addCleanup(patcher.stop)
+            mocked.return_value = (TRANSACTIONS, set()) if name == "apply_transfers" else value
+
+    def test_ending_check_ignores_receipts_after_the_statement(self):
+        # the statement ends 2026-10-02 at 1,249.50; YNAB is 250.00 lower because
+        # of a -250.00 entry on 2026-10-05
+        self.balance = 999500
+        self.entries = [ynab_txn(id="receipt", amount=-250000, var_date=date(2026, 10, 5))]
+        with (
+            mock.patch.object(pipeline, "new_account_starting_balance", return_value=None),
+            mock.patch.object(
+                pipeline,
+                "upload_transactions",
+                return_value=SimpleNamespace(transactions=[], duplicate_import_ids=[]),
+            ),
+        ):
+            result = pipeline.import_statement(ROWS, TRANSACTIONS, ACCOUNT_ID, PLAN_ID)
+        self.assertTrue(result.ending_check["matches"])
+
+    def test_balance_before_upload_is_also_as_of_the_statement_end(self):
+        # The mismatch message shows "before" and "after" side by side, so both
+        # leave out the -250.00 entry on 2026-10-05, after the statement ends
+        self.balance = 999500
+        self.entries = [ynab_txn(id="receipt", amount=-250000, var_date=date(2026, 10, 5))]
+        with (
+            mock.patch.object(pipeline, "new_account_starting_balance", return_value=None),
+            mock.patch.object(
+                pipeline,
+                "upload_transactions",
+                return_value=SimpleNamespace(transactions=[], duplicate_import_ids=[]),
+            ),
+        ):
+            result = pipeline.import_statement(ROWS, TRANSACTIONS, ACCOUNT_ID, PLAN_ID)
+        self.assertEqual(result.ynab_before, Decimal("1249.50"))
+        self.assertEqual(result.ending_check["ynab_before"], Decimal("1249.50"))
+
+    def test_starting_check_ignores_entries_inside_the_period(self):
+        # the statement starts at 500.00 before 2026-10-01; YNAB is 250.00 lower
+        # because of a -250.00 entry on 2026-10-02, inside the period
+        self.balance = 250000
+        self.entries = [ynab_txn(id="receipt", amount=-250000, var_date=date(2026, 10, 2))]
+        check = pipeline.starting_balance_check(ROWS, TRANSACTIONS, ACCOUNT_ID, PLAN_ID)
+        self.assertEqual(check["ynab_before"], Decimal("500.00"))
+        self.assertTrue(check["matches"])
 
 
 class FakeYnabUpload:
@@ -215,11 +319,15 @@ class ImportStatementTest(unittest.TestCase):
         # One mock holds every step, so the tests can check the order of the calls
         self.steps = mock.Mock()
         self.steps.new_account_starting_balance.return_value = None
+        # the YNAB balance before the upload: as of the statement's last day,
+        # or the whole balance when there are no transactions
+        self.steps.balance_as_of.return_value = Decimal("500.00")
         self.steps.get_account_balance.return_value = Decimal("500.00")
         self.steps.upload_transactions.side_effect = FakeYnabUpload()
         self.steps.ending_balance_check.return_value = ending_check()
         for name in (
             "new_account_starting_balance",
+            "balance_as_of",
             "get_account_balance",
             "upload_transactions",
             "ending_balance_check",
@@ -239,10 +347,16 @@ class ImportStatementTest(unittest.TestCase):
                 mock.call.new_account_starting_balance(
                     ROWS, ACCOUNT_ID, PLAN_ID, "token", source="gcash"
                 ),
-                mock.call.get_account_balance(PLAN_ID, ACCOUNT_ID, "token"),
+                mock.call.balance_as_of(PLAN_ID, ACCOUNT_ID, date(2026, 10, 2), "token"),
                 mock.call.upload_transactions(TRANSACTIONS, ACCOUNT_ID, PLAN_ID, "token"),
                 mock.call.ending_balance_check(
-                    ROWS, ACCOUNT_ID, PLAN_ID, "token", Decimal("500.00"), source="gcash"
+                    ROWS,
+                    ACCOUNT_ID,
+                    PLAN_ID,
+                    "token",
+                    Decimal("500.00"),
+                    source="gcash",
+                    as_of=date(2026, 10, 2),  # the statement's last transaction
                 ),
             ],
         )
@@ -264,7 +378,7 @@ class ImportStatementTest(unittest.TestCase):
             [
                 "on_step",
                 "new_account_starting_balance",
-                "get_account_balance",
+                "balance_as_of",
                 "upload_transactions",
                 "on_step",
                 "ending_balance_check",
@@ -287,9 +401,15 @@ class ImportStatementTest(unittest.TestCase):
         result = self.run_import()
         self.assertEqual(result.new_account, {"from": Decimal("0"), "to": Decimal("500.00")})
         called = [c[0] for c in self.steps.mock_calls]
-        self.assertLess(
-            called.index("new_account_starting_balance"), called.index("get_account_balance")
-        )
+        self.assertLess(called.index("new_account_starting_balance"), called.index("balance_as_of"))
+
+    def test_no_transactions_reads_the_whole_balance(self):
+        # with nothing to date the statement by, both checks use the whole balance
+        result = pipeline.import_statement(ROWS, [], ACCOUNT_ID, PLAN_ID, "token")
+        self.steps.get_account_balance.assert_called_once_with(PLAN_ID, ACCOUNT_ID, "token")
+        self.steps.balance_as_of.assert_not_called()
+        self.assertEqual(result.ynab_before, Decimal("500.00"))
+        self.assertIsNone(self.steps.ending_balance_check.call_args.kwargs["as_of"])
 
     def test_running_it_twice_creates_nothing_the_second_time(self):
         # e.g. the web app retrying after a token refresh
@@ -311,7 +431,7 @@ class ImportStatementTest(unittest.TestCase):
         self.assertEqual(len(result.created), 2)
 
     def test_errors_before_and_during_the_upload_are_raised(self):
-        for step in ("new_account_starting_balance", "get_account_balance", "upload_transactions"):
+        for step in ("new_account_starting_balance", "balance_as_of", "upload_transactions"):
             with self.subTest(step=step):
                 self.steps.reset_mock()
                 getattr(self.steps, step).side_effect = API_ERROR
@@ -412,7 +532,8 @@ class RunPipelineTest(unittest.TestCase):
         self.parse = self.patch("parse_statement", return_value=(ROWS, TRANSACTIONS))
         self.start = self.patch("starting_balance_check", return_value=starting_check())
         self.new_account = self.patch("new_account_starting_balance", return_value=None)
-        self.balance = self.patch("get_account_balance", return_value=Decimal("500.00"))
+        # the YNAB balance before the upload, read as of the statement's last day
+        self.balance = self.patch("balance_as_of", return_value=Decimal("500.00"))
         self.upload = self.patch("upload_transactions", return_value=UPLOAD_RESULT)
         self.end = self.patch("ending_balance_check", return_value=ending_check())
 
@@ -471,10 +592,16 @@ class RunPipelineTest(unittest.TestCase):
         self.start.assert_called_once_with(ROWS, TRANSACTIONS, ACCOUNT_ID, PLAN_ID, source="gcash")
         # import_statement(); None = the token from .env
         self.new_account.assert_called_once_with(ROWS, ACCOUNT_ID, PLAN_ID, None, source="gcash")
-        self.balance.assert_called_once_with(PLAN_ID, ACCOUNT_ID, None)
+        self.balance.assert_called_once_with(PLAN_ID, ACCOUNT_ID, date(2026, 10, 2), None)
         self.upload.assert_called_once_with(TRANSACTIONS, ACCOUNT_ID, PLAN_ID, None)
         self.end.assert_called_once_with(
-            ROWS, ACCOUNT_ID, PLAN_ID, None, Decimal("500.00"), source="gcash"
+            ROWS,
+            ACCOUNT_ID,
+            PLAN_ID,
+            None,
+            Decimal("500.00"),
+            source="gcash",
+            as_of=date(2026, 10, 2),
         )
         for text in (
             "STEP 2: STARTING BALANCE\nStarting balance matches YNAB: 500.00",

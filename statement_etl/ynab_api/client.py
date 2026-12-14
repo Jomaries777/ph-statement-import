@@ -7,8 +7,9 @@ Reusable for every e-wallet / bank, after parsing and converting:
                               YNAB skips them, so only the rest are added
     import_transactions()  - create the transactions in YNAB
     check_ending_balance() - after the upload, compare the YNAB account balance
-                             with the statement's ending balance (a warning
-                             only; any adjustment is up to the user)
+                             (as of the statement's last day) with the
+                             statement's ending balance (a warning only; any
+                             adjustment is up to the user)
 
 The check before the upload (starting balance) is in ynab_api/balance.py.
 
@@ -114,13 +115,18 @@ def import_transactions(transactions, account_id, plan_id, access_token=None):
     return api_response.data
 
 
-def check_ending_balance(ending_balance, account_id, plan_id, access_token=None, ynab_before=None):
+def check_ending_balance(
+    ending_balance, account_id, plan_id, access_token=None, ynab_before=None, as_of=None
+):
     """After the upload: does the YNAB account balance equal the statement's
     ending balance?
 
     ending_balance - Decimal, e.g. from parsers.gcash.statement_balances()
     ynab_before    - YNAB balance read before the upload, shown in the warning
                      as "YNAB balance BEFORE upload" (None to leave it out)
+    as_of          - date, the statement's last day: the YNAB balance is read as
+                     of then, leaving out later entries such as receipts
+                     (None: the whole current balance)
 
     A mismatch is only reported, never fixed: how to adjust it in YNAB is up to
     the user. Returns the same shape as ynab_api.balance.compare_balance():
@@ -128,12 +134,21 @@ def check_ending_balance(ending_balance, account_id, plan_id, access_token=None,
     "matches", "new_account"}, so ynab_api.balance.balance_check_message() can
     describe it.
 
-    Reads the balance here rather than via ynab_api.balance.get_account_balance(),
-    because ynab_api.balance imports this module (ynab_client).
+    Reads the whole balance here rather than via
+    ynab_api.balance.get_account_balance(), because ynab_api.balance imports
+    this module (ynab_client); for the same reason balance_as_of() is imported
+    only when needed.
     """
-    with ynab_client(access_token) as api_client:
-        account = ynab.AccountsApi(api_client).get_account_by_id(plan_id, account_id).data.account
-    ynab_after = Decimal(account.balance) / 1000  # milliunits -> currency units
+    if as_of is None:
+        with ynab_client(access_token) as api_client:
+            account = (
+                ynab.AccountsApi(api_client).get_account_by_id(plan_id, account_id).data.account
+            )
+        ynab_after = Decimal(account.balance) / 1000  # milliunits -> currency units
+    else:
+        from statement_etl.ynab_api.balance import balance_as_of
+
+        ynab_after = balance_as_of(plan_id, account_id, as_of, access_token)
     difference = ynab_after - ending_balance
     return {
         "kind": "ending",

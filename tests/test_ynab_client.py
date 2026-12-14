@@ -15,7 +15,7 @@ from unittest import mock
 
 import ynab
 
-from statement_etl.ynab_api import client
+from statement_etl.ynab_api import balance, client
 from tests.fakes import ACCOUNT_ID, PLAN_ID, fake_client, response, ynab_account, ynab_txn
 
 TRANSACTIONS = [
@@ -158,6 +158,17 @@ class CheckEndingBalanceTest(MockedYnabTest):
         )
         self.api.get_account_by_id.assert_called_once_with(PLAN_ID, ACCOUNT_ID)
         self.ynab_client.assert_called_once_with("token")
+
+    def test_as_of_compares_the_balance_on_that_day(self):
+        # YNAB's whole balance is 250.00 (a later entry), but 500.00 on the statement's last day
+        with mock.patch.object(balance, "balance_as_of", return_value=Decimal("500.00")) as as_of:
+            check = client.check_ending_balance(
+                Decimal("500.00"), ACCOUNT_ID, PLAN_ID, "token", as_of=date(2026, 11, 30)
+            )
+        as_of.assert_called_once_with(PLAN_ID, ACCOUNT_ID, date(2026, 11, 30), "token")
+        self.assertEqual(check["ynab_after"], Decimal("500.00"))
+        self.assertTrue(check["matches"])
+        self.api.get_account_by_id.assert_not_called()
 
     def test_mismatch(self):
         check = self.check(1300000, ynab_before=None)

@@ -6,21 +6,27 @@ Decimal, e.g. from parsers.gcash.statement_balances()) and the YNAB plan /
 account. Nothing here is GCash-specific.
 
 How it works:
-    1. Read      - get the account's current balance from YNAB  (get_account_balance)
+    1. Read      - get the account's current balance from YNAB, or
+                   its balance as of a date, leaving out whatever
+                   YNAB has dated after it (e.g. receipts
+                   imported before the statement)                (get_account_balance,
+                                                                  balance_as_of)
     2. New?      - a newly created account has only one
                    transaction: payee "Starting Balance",
                    category "Inflow: Ready to Assign"            (find_new_account_starting_balance)
-    3. Compare   - before the upload, the YNAB balance should
-                   equal the statement's starting balance        (check_starting_balance)
+    3. Compare   - before the upload, the YNAB balance (as of the
+                   day before the statement starts) should equal
+                   the statement's starting balance              (check_starting_balance)
     4. Set       - on a new account, set that Starting Balance
                    transaction to the statement's starting
                    balance, just before the upload               (set_new_account_starting_balance)
     5. Message   - text for a match, a mismatch or a new account (balance_check_message,
                                                                   new_account_message)
 
-A mismatch is only a warning: the upload can still go ahead. It usually means
-YNAB already has transactions after the statement period, or is missing some
-from before it.
+A mismatch is only a warning: the upload can still go ahead. Since both checks
+compare balances as of the statement's dates, it usually means YNAB is missing
+some transactions, or has extra ones, dated inside or before the statement
+period.
 
 The check after the upload (YNAB balance vs. the statement's ending balance)
 is ynab_api.client.check_ending_balance(). It returns the same result shape, so
@@ -33,7 +39,7 @@ Requirements:
     pip install ynab
 """
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 import ynab
@@ -67,6 +73,28 @@ def get_account_balance(plan_id, account_id, access_token=None):
     with ynab_client(access_token) as api_client:
         account = ynab.AccountsApi(api_client).get_account_by_id(plan_id, account_id).data.account
     return Decimal(account.balance) / 1000
+
+
+def balance_as_of(plan_id, account_id, as_of, access_token=None):
+    """The account's balance in YNAB on the end of day `as_of`: the current
+    balance minus the transactions dated after it.
+
+    Deleted transactions are ignored, and so is the account's "Starting
+    Balance" transaction: it is the opening balance, so it counts even though
+    YNAB dates a new account's one on the day it was created, which can be
+    after an older statement. For example, a balance of 1,000.00 with a
+    -250.00 transaction dated 2026-12-02 is 1,250.00 as of 2026-11-30.
+
+    as_of is a date; access_token as in get_account_balance().
+    Raises ynab.ApiException (or a subclass) if YNAB rejects the request.
+    """
+    current = get_account_balance(plan_id, account_id, access_token)
+    with ynab_client(access_token) as api_client:
+        dated_after = _account_transactions(
+            api_client, plan_id, account_id, as_of + timedelta(days=1)
+        )
+    later = [t for t in dated_after if not _is_starting_balance(t)]
+    return current - Decimal(sum(t.amount for t in later)) / 1000
 
 
 def _account_transactions(api_client, plan_id, account_id, since_date=None):
@@ -152,37 +180,45 @@ def compare_balance(
 
 def check_starting_balance(
     starting_balance,
-    upload_total,
+    statement_total,
     account_id,
     plan_id,
     access_token=None,
     already_in_ynab=0,
     to_upload=None,
+    as_of=None,
 ):
     """Before the upload: does the YNAB account balance equal the statement's
     starting balance?
 
     starting_balance - Decimal, the statement's starting balance
-    upload_total     - Decimal, sum of the transactions that will really be
-                       added, i.e. not already in YNAB (for "YNAB balance
-                       AFTER upload")
+    statement_total  - Decimal, sum of ALL the statement's transactions, the
+                       ones already in YNAB included: the starting balance
+                       plus them is the balance as of the statement's end
+                       (for "YNAB balance AFTER upload")
     already_in_ynab, to_upload
                      - counts from ynab_api.client.find_already_imported(), for
                        the "X transactions already in YNAB" line
+    as_of            - date, the day before the statement starts: the YNAB
+                       balance is read as of then, leaving out later entries
+                       (None: the whole current balance)
 
     Read only: a new account is reported in "new_account", and its Starting
     Balance is changed later by set_new_account_starting_balance().
     Raises ynab.ApiException if YNAB can't be read.
     """
-    ynab_before = get_account_balance(plan_id, account_id, access_token)
+    if as_of is None:
+        ynab_before = get_account_balance(plan_id, account_id, access_token)
+    else:
+        ynab_before = balance_as_of(plan_id, account_id, as_of, access_token)
     starting_txn = find_new_account_starting_balance(plan_id, account_id, access_token)
     if starting_txn is not None:
         # The Starting Balance will be replaced by the statement's
         new_account = {"current": Decimal(starting_txn.amount) / 1000}
-        ynab_after = starting_balance + upload_total
+        ynab_after = starting_balance + statement_total
     else:
         new_account = None
-        ynab_after = ynab_before + upload_total
+        ynab_after = ynab_before + statement_total
     return compare_balance(
         "starting",
         starting_balance,
@@ -240,7 +276,8 @@ def balance_check_message(check):
         YNAB balance BEFORE upload: -2,598.98
         YNAB balance AFTER upload: -5,197.96
 
-    "AFTER upload" counts only the transactions that will really be added.
+    "AFTER upload" is the balance as of the statement's end: the balance before
+    plus all the statement's transactions, the ones already in YNAB included.
     """
     kind = check["kind"]
     new_account = check.get("new_account")

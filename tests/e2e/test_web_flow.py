@@ -275,8 +275,10 @@ class WebFlowTest(BrowserTest):
         # A later statement that overlaps it: only the new row is added
         self.parse(self.extended_pdf)
         expect(start).to_contain_text("4 transactions already in YNAB. Only 1 will be uploaded.")
-        expect(start).to_contain_text("Starting balance does not match YNAB. You can still import.")
-        expect(start.locator("dd")).to_have_text(["1,000.00", "1,250.00", "1,200.00"])
+        # YNAB's balance as of the day before the statement starts is 1,000.00:
+        # the 4 rows it already has are dated inside the statement
+        expect(start).to_contain_text("Starting balance matches YNAB.")
+        expect(start.locator("dd")).to_have_text(["1,000.00", "1,000.00", "1,200.00"])
         expect(page.locator("#upload-btn")).to_have_text("Upload 1 transaction to YNAB")
         self.upload()
         expect(page.locator("#upload-msg")).to_have_text(
