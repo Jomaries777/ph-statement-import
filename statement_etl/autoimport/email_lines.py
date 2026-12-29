@@ -24,7 +24,7 @@ BLOCK_TAGS = frozenset(
     + ("table", "tbody", "td", "tfoot", "th", "thead", "tr")
 )
 SKIPPED_TAGS = frozenset(("script", "style", "title"))  # their text isn't the email's
-AMOUNT_RE = re.compile(r"[-+]?\s*₱?\s*-?[\d,]+\.\d{2}")
+AMOUNT_RE = re.compile(r"[-+]?\s*₱?\s*-?[\d,]+\.\d{2}(?: PHP)?")
 
 
 def email_lines(message: dict) -> list[dict]:

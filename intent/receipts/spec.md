@@ -1,6 +1,6 @@
 # Spec: receipts from Gmail to YNAB
 From: [intent.md](intent.md), approved 2026-12-29. Status: approved 2026-12-29, including concern 2 (the balance check leaves out uncleared entries).
-Changed 2026-12-29, waiting for approval: Green GSM, Apple and Maya now come before manual upload. See "Order of delivery" and "Senders".
+Changed and approved 2026-12-29: Green GSM, Apple and Maya now come before manual upload. See "Order of delivery" and "Senders".
 
 ## Areas of concern
 

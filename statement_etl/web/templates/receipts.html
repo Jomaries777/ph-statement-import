@@ -15,9 +15,9 @@
   {%- if not set_up %}
   <section id="card-set-up" class="card">
     <h2>Set up Gmail and YNAB first</h2>
-    <p>When a Grab receipt arrives by email, it's added to YNAB <strong>unapproved</strong>, in the
+    <p>When a receipt from Grab or Green GSM arrives by email, it's added to YNAB <strong>unapproved</strong>, in the
       account that paid for it. Connect Gmail and YNAB and choose your payment methods in Settings,
-      then come back to turn it on. Invite only.</p>
+      then come back to turn them on. Invite only.</p>
     <div class="actions">
       <a class="btn-link" href="/settings">Go to Settings</a>
     </div>
@@ -26,15 +26,17 @@
 
   <section id="card-senders" class="card">
     <h2>Read receipts from</h2>
-    <div class="actions spaced-between no-margin">
+    {%- for s in senders %}
+    <div class="actions spaced-between sender-row">
       <span class="status-line no-margin">
-        <span class="dot{% if grab_on %} on{% endif %}"></span>
-        <strong>Grab</strong>
-        <span class="muted">{{ "On" if grab_on else "Off" }} · rides and food</span>
+        <span class="dot{% if s.on %} on{% endif %}"></span>
+        <strong>{{ s.name }}</strong>
+        <span class="muted">{{ "On" if s.on else "Off" }} · {{ s.about }}</span>
       </span>
-      <button id="grab-btn" type="button" data-turn-on="{{ 'false' if grab_on else 'true' }}"
-              {%- if grab_on %} class="secondary"{% endif %}>{{ "Turn off" if grab_on else "Turn on" }} Grab</button>
+      <button id="{{ s.key }}-btn" type="button" data-sender="{{ s.key }}" data-turn-on="{{ 'false' if s.on else 'true' }}"
+              {%- if s.on %} class="secondary"{% endif %}>{{ "Turn off" if s.on else "Turn on" }} {{ s.name }}</button>
     </div>
+    {%- endfor %}
     {%- if not has_payment_method %}
     <div class="msg warn">No receipts are read until a payment method has a YNAB account.
       <a href="/settings">Choose one in Settings</a></div>
@@ -55,7 +57,7 @@
       {%- for r in receipts %}
       <li data-msg-id="{{ r.msg_id }}"{% if r.in_ynab %} data-in-ynab{% endif %}>
         <div class="receipt-row">
-          <strong class="receipt-payee">Grab receipt</strong>
+          <strong class="receipt-payee">{{ r.sender }} receipt</strong>
           <strong class="receipt-amount"></strong>
         </div>
         <div class="muted"><span class="receipt-date">Received {{ r.received }}</span>

@@ -1,5 +1,5 @@
 """
-Tests for autoimport/receipts.py: Grab e-receipt emails imported by the runner.
+Tests for autoimport/receipts.py: receipt emails imported by the runner.
 They use the made-up inbox, store and YNAB login of tests/test_autoimport.py.
 """
 
@@ -12,7 +12,8 @@ from unittest import mock
 import ynab
 
 from statement_etl.autoimport import receipts, runner
-from statement_etl.parsers import grab
+from statement_etl.parsers import grab, green_gsm
+from statement_etl.parsers.receipt import PAYMENT_GRABPAY, card_payment
 from statement_etl.ynab_api import client
 from tests import test_autoimport as base
 from tests.fakes import ACCOUNT_ID, PLAN_ID, old_grab_payments, ynab_txn
@@ -21,6 +22,7 @@ FIXTURES = Path(__file__).parent / "fixtures" / "grab"
 GCASH_FOOD = (FIXTURES / "food_gcash.txt").read_text()
 GRABPAY_RIDE = (FIXTURES / "ride_grabpay.txt").read_text()
 CARD_RIDE = (FIXTURES / "ride_card.txt").read_text()
+GREEN_GSM_RIDE = (FIXTURES.parent / "green_gsm/ride_card.html").read_text()
 
 GCASH = {"account_id": ACCOUNT_ID, "account_name": "GCash", "enabled": True}
 GRABPAY = {"account_id": base.OTHER_ACCOUNT_ID, "account_name": "GrabPay", "enabled": True}
@@ -49,18 +51,18 @@ class ReceiptTest(base.RunnerTest):
         self.store.save_user(
             base.SUB,
             payment_methods={"gcash": GCASH} if payments is None else payments,
-            receipt_senders={receipts.SOURCE_KEY: True},
+            receipt_senders={receipts.GRAB.key: True},
         )
         if fields:
             self.store.save_user(base.SUB, **fields)
 
     def add_receipt(self, msg_id, text, received=base.NEW):
         self.gmail.add(
-            msg_id, received=received, query=receipts.EMAIL_QUERY, attachment=None, body=text
+            msg_id, received=received, query=receipts.GRAB.email_query, attachment=None, body=text
         )
 
     def run_of(self, msg_id):
-        return self.runs()[f"{msg_id}:{receipts.SOURCE_KEY}"]
+        return self.runs()[f"{msg_id}:{receipts.GRAB.key}"]
 
 
 class SettingsTest(ReceiptTest):
@@ -127,7 +129,7 @@ class ImportTest(ReceiptTest):
             self.assertNotIn(purchase, str(run))
 
     def test_grabpay_receipt_is_cleared(self):
-        self.add_user({grab.PAYMENT_GRABPAY: GRABPAY})
+        self.add_user({PAYMENT_GRABPAY: GRABPAY})
         self.add_receipt("r-1", GRABPAY_RIDE)
         runner.poll_all()
         transactions, account_id, _plan, _token = self.upload.call_args.args
@@ -151,7 +153,7 @@ class ImportTest(ReceiptTest):
         self.assertNotIn("ynab_transaction_id", run)
 
     def test_dont_import_method_is_skipped(self):
-        self.add_user({"gcash": GCASH, grab.card_payment("1234"): DONT_IMPORT})
+        self.add_user({"gcash": GCASH, card_payment("1234"): DONT_IMPORT})
         self.add_receipt("r-1", CARD_RIDE)
         self.assertEqual(runner.poll_all()["runs"], 0)
         self.upload.assert_not_called()
@@ -199,14 +201,14 @@ class ImportTest(ReceiptTest):
         self.add_receipt("r-1", GCASH_FOOD)
         runner.poll_all()
         queries = [query for query, _after in self.gmail.searches]
-        self.assertNotIn(receipts.EMAIL_QUERY, queries)
+        self.assertNotIn(receipts.GRAB.email_query, queries)
         self.assertEqual(self.runs(), {})
 
     def test_the_search_starts_a_little_before_the_last_check(self):
         self.add_user()
         runner.poll_all()
         self.assertIn(
-            (receipts.EMAIL_QUERY, base.LAST_CHECKED - runner.SEARCH_OVERLAP),
+            (receipts.GRAB.email_query, base.LAST_CHECKED - runner.SEARCH_OVERLAP),
             self.gmail.searches,
         )
 
@@ -228,6 +230,106 @@ class ImportTest(ReceiptTest):
         self.assertEqual(self.runs(), {})
         self.assertEqual(self.store.get_user(base.SUB)["last_checked"], base.LAST_CHECKED)
         self.assertIsNone(self.store.get_user(base.SUB).get("progress"))
+
+
+class GreenGsmTest(ReceiptTest):
+    """Green GSM's receipts: their own switch, the same payment methods."""
+
+    CARD = {card_payment("1234"): GCASH}
+
+    def add_ride(self, msg_id, html=GREEN_GSM_RIDE):
+        # As 2C2P sends it: the plain text is the same HTML, twice
+        query = receipts.GREEN_GSM.email_query
+        self.gmail.add(msg_id, query=query, attachment=None, body=html + html, html=html)
+
+    def searched(self):
+        return {
+            sender.key
+            for sender in receipts.SENDERS.values()
+            if sender.email_query in [query for query, _after in self.gmail.searches]
+        }
+
+    def test_a_ride_goes_to_the_cards_account(self):
+        self.add_user(self.CARD, receipt_senders={"green_gsm": True})
+        self.add_ride("g-1")
+
+        self.assertEqual(runner.poll_all()["runs"], 1)
+        self.assertEqual(runner.poll_all()["runs"], 0)  # once
+
+        self.upload.assert_called_once()
+        (sent,), account_id, plan_id, _token = self.upload.call_args.args
+        self.assertEqual((account_id, plan_id), (ACCOUNT_ID, PLAN_ID))
+        self.assertEqual((sent["payee_name"], sent["amount"]), ("Green GSM", -1150000))
+        self.assertEqual((sent["import_id"], sent["memo"]), (None, None))
+        self.assertEqual((sent["cleared"], str(sent["date"])), ("uncleared", "2026-12-05"))
+        run = self.runs()["g-1:green_gsm"]
+        self.assertEqual(run["status"], runner.OK)
+        self.assertEqual(
+            (run["wallet"], run["wallet_name"]), ("green_gsm", "Green GSM · Card ending 1234")
+        )
+        for purchase in ("1150", "1,150", "1000000001", "Juan", "400000"):
+            self.assertNotIn(purchase, str(run))
+
+    def test_a_card_with_no_account_or_set_to_dont_import(self):
+        self.add_user({"gcash": GCASH}, receipt_senders={"green_gsm": True})
+        self.add_ride("g-1")
+        runner.poll_all()
+        run = self.runs()["g-1:green_gsm"]
+        self.assertEqual(run["status"], runner.NO_WALLET)
+        self.assertIn("Card ending 1234, which has no YNAB account", run["message"])
+
+        self.add_user(
+            {"gcash": GCASH, card_payment("1234"): DONT_IMPORT}, receipt_senders={"green_gsm": True}
+        )
+        self.add_ride("g-2")
+        runner.poll_all()
+        self.assertNotIn("g-2:green_gsm", self.runs())
+        self.upload.assert_not_called()
+
+    def test_another_shops_receipt_adds_nothing(self):
+        self.add_user(self.CARD, receipt_senders={"green_gsm": True})
+        self.add_ride("g-1", GREEN_GSM_RIDE.replace(green_gsm.MERCHANT, "SAMPLE SHOP INC."))
+        runner.poll_all()
+        self.assertEqual(self.runs()["g-1:green_gsm"]["status"], runner.PARSE_ERROR)
+        self.upload.assert_not_called()
+
+    def test_only_the_senders_that_are_on_are_searched(self):
+        for on in ({"grab"}, {"green_gsm"}, {"grab", "green_gsm"}, set()):
+            with self.subTest(on):
+                self.gmail.searches.clear()
+                self.add_user(self.CARD, receipt_senders={key: True for key in on})
+                runner.poll_all()
+                self.assertEqual(self.searched(), on)
+
+    def test_a_record_from_before_reads_grab_only(self):
+        base.RunnerTest.add_user(self)
+        user = self.store.users[base.SUB]
+        for saved in ({"receipt_senders": {"grab": True}}, old_grab_payments(self.CARD)):
+            with self.subTest(list(saved)):
+                self.gmail.searches.clear()
+                user.pop("receipt_senders", None)
+                user["payment_methods"] = old_grab_payments(self.CARD)["grab_payments"]
+                if "receipt_senders" not in saved:
+                    del user["payment_methods"]
+                user.update(saved)
+                runner.poll_all()
+                self.assertEqual(self.searched(), {"grab"})
+
+    def test_the_log_and_progress_name_the_sender_and_no_purchase(self):
+        self.add_user(self.CARD, receipt_senders={"grab": True, "green_gsm": True})
+        self.add_receipt("r-1", CARD_RIDE)
+        self.add_ride("g-1")
+        seen = []
+        self.store.set_progress = lambda sub, record: seen.append(
+            [email["wallet_name"] for email in record["emails"]]
+        )
+        with self.assertLogs(level="DEBUG") as logs:
+            runner.poll_all()
+        self.assertEqual(seen[0], ["Grab", "Green GSM"])
+        text = "\n".join(logs.output)
+        self.assertIn("green_gsm", text)
+        for private in ("1000000001", "Juan", "1,150", "1234"):
+            self.assertNotIn(private, text)
 
 
 class OrderTest(ReceiptTest):

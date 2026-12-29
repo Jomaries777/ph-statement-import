@@ -107,6 +107,8 @@ main.narrow { max-width: 920px; }
   #payment-table .account-select { width: 100%; min-width: 0; max-width: none; }
 }
 /* Receipts page (templates/receipts.html) */
+#card-senders .sender-row { margin: 0 0 18px; row-gap: 6px; }
+#card-senders .status-line { margin: 0; }
 #receipt-list { list-style: none; margin: 0; padding: 0; }
 #receipt-list li { padding: 12px 0; border-top: 1px solid var(--border); }
 .receipt-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }

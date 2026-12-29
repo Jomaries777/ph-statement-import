@@ -20,7 +20,12 @@ from flask import Blueprint, jsonify, render_template, request
 
 from statement_etl.autoimport import receipts, store
 from statement_etl.categorize import MIN_CONFIDENCE
-from statement_etl.parsers import grab
+from statement_etl.parsers.receipt import (
+    PAYMENT_GCASH,
+    PAYMENT_GRABPAY,
+    card_payment,
+    payment_label,
+)
 from statement_etl.web import auto_import, config
 from statement_etl.web.limits import AUTO_IMPORT_LIMIT, limiter
 from statement_etl.web.state import error_response
@@ -54,22 +59,14 @@ def _payment_rows(user: dict) -> dict:
         saved = {}
     off = {"enabled": False, "account_id": "", "account_name": ""}
     return {
-        "gcash": {**off, **saved.get(grab.PAYMENT_GCASH, {})},
-        "grabpay": {**off, **saved.get(grab.PAYMENT_GRABPAY, {})},
+        "gcash": {**off, **saved.get(PAYMENT_GCASH, {})},
+        "grabpay": {**off, **saved.get(PAYMENT_GRABPAY, {})},
         "cards": [
             {"last4": payment.removeprefix("card:"), **off, **row}
             for payment, row in saved.items()
             if payment.startswith("card:")
         ],
     }
-
-
-def _grab_on(user: dict) -> bool:
-    """Is Grab turned on, on /receipts? No if its settings can't be read."""
-    try:
-        return receipts.sender_enabled(user, receipts.SOURCE_KEY)
-    except (store.DecryptError, ValueError):
-        return False
 
 
 @blueprint.get("/settings")
@@ -91,7 +88,7 @@ def page():
         plan_id=user.get("plan_id", ""),
         plan_name=user.get("plan_name", ""),
         payment_methods=_payment_rows(user),
-        grab_on=_grab_on(user),
+        any_sender_on=any(receipts.saved_senders(user).values()),
         max_cards=MAX_CARDS,
         categorize_available=config.CATEGORIZE_AVAILABLE,
         categorize=bool(user.get("categorize")),
@@ -141,9 +138,9 @@ def _validate_payment_methods(raw: object) -> tuple[dict | None, str | None]:
     if not isinstance(raw, dict):
         return None, "Invalid payment methods."
     cleaned = {}
-    for key, payment in (("gcash", grab.PAYMENT_GCASH), ("grabpay", grab.PAYMENT_GRABPAY)):
+    for key, payment in (("gcash", PAYMENT_GCASH), ("grabpay", PAYMENT_GRABPAY)):
         if key in raw:
-            row, err = _clean_payment_row(raw[key], grab.payment_label(payment))
+            row, err = _clean_payment_row(raw[key], payment_label(payment))
             if err:
                 return None, err
             cleaned[payment] = row
@@ -157,10 +154,10 @@ def _validate_payment_methods(raw: object) -> tuple[dict | None, str | None]:
         last4 = last4.strip() if isinstance(last4, str) else ""
         if not CARD_LAST4_RE.fullmatch(last4):
             return None, "Card last 4 must be 4 digits."
-        payment = grab.card_payment(last4)
+        payment = card_payment(last4)
         if payment in cleaned:
             return None, f"Two cards have the same last 4 digits ({last4})."
-        row, err = _clean_payment_row(card, grab.payment_label(payment))
+        row, err = _clean_payment_row(card, payment_label(payment))
         if err:
             return None, err
         cleaned[payment] = row
@@ -201,7 +198,7 @@ def save():
         # Turned on and off on /receipts. Written here too because a record from
         # when Grab was the only sender has no switch, just the mappings that
         # this save replaces.
-        "receipt_senders": user.get("receipt_senders") or {receipts.SOURCE_KEY: _grab_on(user)},
+        "receipt_senders": receipts.saved_senders(user),
         # Gemini categorizes what each import creates; only where the server can
         "categorize": config.CATEGORIZE_AVAILABLE and body.get("categorize") is True,
     }

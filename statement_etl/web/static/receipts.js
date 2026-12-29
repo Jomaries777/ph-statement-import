@@ -1,13 +1,13 @@
-// The /receipts page's script (templates/receipts.html): turning Grab on and
-// off, and each receipt's payee, date and amount, read from YNAB.
+// The /receipts page's script (templates/receipts.html): turning a sender
+// on and off, and each receipt's payee, date and amount, read from YNAB.
 // Uses the helpers of ynab_connect.js.
 
-async function switchGrab() {
-  const btn = $("grab-btn");
+async function switchSender(event) {
+  const btn = event.currentTarget;
   btn.disabled = true;
   message("senders-msg", "");
   try {
-    await postJson("/api/receipts/senders", { grab: btn.dataset.turnOn === "true" });
+    await postJson("/api/receipts/senders", { [btn.dataset.sender]: btn.dataset.turnOn === "true" });
     window.location.reload();
   } catch (err) {
     message("senders-msg", err.message);
@@ -55,5 +55,7 @@ async function loadDetails() {
   }
 }
 
-if ($("grab-btn")) $("grab-btn").addEventListener("click", switchGrab);
+document.querySelectorAll("button[data-sender]").forEach((btn) => {
+  btn.addEventListener("click", switchSender);
+});
 loadDetails();

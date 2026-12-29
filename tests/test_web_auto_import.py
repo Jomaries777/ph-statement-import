@@ -1151,7 +1151,7 @@ class SettingsTest(AutoImportWebTest):
         # someone new hasn't turned it on; the switch is on /receipts
         self.assertEqual(self.save(self.payload({"gcash": self.row()})).status_code, 200)
         self.assertEqual(self.store.get_user(SUB)["receipt_senders"], {"grab": False})
-        self.assertIn("turn on Grab in Receipts", self.client.get("/settings?saved=1").text)
+        self.assertIn("turn them on in Receipts", self.client.get("/settings?saved=1").text)
 
         self.store.save_user(SUB, receipt_senders={"grab": True})
         self.assertEqual(
@@ -1159,7 +1159,7 @@ class SettingsTest(AutoImportWebTest):
             200,
         )
         self.assertEqual(self.store.get_user(SUB)["receipt_senders"], {"grab": True})
-        self.assertNotIn("turn on Grab", self.client.get("/settings?saved=1").text)
+        self.assertNotIn("turn them on in Receipts", self.client.get("/settings?saved=1").text)
 
     def test_a_grab_setup_from_before_payment_methods(self):
         # shown on the page as it was, and one copy left after a save
@@ -1432,8 +1432,48 @@ class ReceiptsPageTest(AutoImportWebTest):
         self.store.users[SUB].update(old_grab_payments({"gcash": self.GCASH}))
         self.assertIn("Turn off Grab", self.client.get("/receipts").text)
 
+    def test_each_sender_has_its_own_switch(self):
+        methods = self.store.encrypt(json.dumps({"gcash": self.GCASH}))
+        self.store.users[SUB].update(payment_methods=methods, receipt_senders={"grab": True})
+        html = self.client.get("/receipts").text
+        self.assertIn("Turn off Grab", html)
+        self.assertIn("Turn on Green GSM", html)
+
+        for key, on, saved in (
+            ("green_gsm", True, {"grab": True, "green_gsm": True}),
+            ("grab", False, {"grab": False, "green_gsm": True}),
+            ("green_gsm", False, {"grab": False, "green_gsm": False}),
+        ):
+            self.client.post("/api/receipts/senders", json={key: on})
+            user = self.store.get_user(SUB)
+            self.assertEqual(user["receipt_senders"], saved)
+            self.assertEqual(user["enabled"], any(saved.values()))
+
+    def test_turning_on_green_gsm_leaves_an_old_grab_setup_on(self):
+        self.store.users[SUB].update(old_grab_payments({"gcash": self.GCASH}))
+        self.client.post("/api/receipts/senders", json={"green_gsm": True})
+        self.assertEqual(
+            self.store.get_user(SUB)["receipt_senders"], {"grab": True, "green_gsm": True}
+        )
+
+    def test_green_gsm_receipts_are_listed_and_open(self):
+        self.store.write_run(
+            SUB,
+            "ride",
+            "green_gsm",
+            wallet_name="Green GSM · Card ending 1234",
+            account_name="BPI",
+            status=runner.OK,
+        )
+        html = self.client.get("/receipts").text
+        self.assertIn("Green GSM receipt</strong>", html)
+        self.assertIn("paid with Card ending 1234", html)
+        answer = self.open_email("ride")
+        self.assertEqual(answer.status_code, 200)
+        self.assertIn("Green GSM receipt email", answer.text)
+
     def test_switching_needs_a_sender_and_finished_settings(self):
-        for body in ({}, {"grab": "yes"}, {"2c2p": True}, []):
+        for body in ({}, {"grab": "yes"}, {"2c2p": True}, {"grab": True, "2c2p": True}, []):
             with self.subTest(body):
                 self.assertEqual(
                     self.client.post("/api/receipts/senders", json=body).status_code, 400
@@ -2612,9 +2652,13 @@ class AutoImportBrowserTest(unittest.TestCase):
         expect(page.locator("#page-msg")).to_contain_text("Saved")
 
         # 3a. Turn on Grab, on the Receipts page
-        page.click("text=turn on Grab in Receipts")
+        page.click("text=turn them on in Receipts")
         expect(page.locator("#card-receipts")).to_contain_text("No receipts yet")
         page.click("#grab-btn")
+        expect(page.locator("#grab-btn")).to_have_text("Turn off Grab")
+        expect(page.locator("#green_gsm-btn")).to_have_text("Turn on Green GSM")
+        page.click("#green_gsm-btn")
+        expect(page.locator("#green_gsm-btn")).to_have_text("Turn off Green GSM")
         expect(page.locator("#grab-btn")).to_have_text("Turn off Grab")
         self.assertTrue(self.store.get_user(SUB)["enabled"])
 

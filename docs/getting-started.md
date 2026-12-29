@@ -126,26 +126,26 @@ python -m statement_etl.web
 
 Then open http://localhost:5050.
 
-## Grab receipts (hosted auto-import)
+## Receipts from Gmail (hosted auto-import)
 
-This part is for the hosted site's **Receipts** page, not the app on your computer. Besides statements, it can import your Grab e-receipts, one YNAB transaction per receipt.
+This part is for the hosted site's **Receipts** page, not the app on your computer. Besides statements, it can import your **Grab** e-receipts and your **Green GSM** ride receipts (the emails come from 2C2P), one YNAB transaction per receipt.
 
-**What to map.** In **Settings**, under **Payment methods**, choose a YNAB account for each way you pay Grab: **GCash**, **GrabPay Wallet**, and each card (click **+ Add a card** and enter its last 4 digits). Leave a row on "Don't import" to skip that payment method. Each receipt goes to the account that paid for it. A receipt paid some other way, or with a card you haven't added, shows in **Receipts** as "No account", and nothing is sent to YNAB. That receipt isn't tried again once you map the card: map it for future receipts, and enter that one in YNAB yourself.
+**What to map.** In **Settings**, under **Payment methods**, choose a YNAB account for each way you pay: **GCash**, **GrabPay Wallet**, and each card (click **+ Add a card** and enter its last 4 digits). A card is added once, whoever the receipt is from. Leave a row on "Don't import" to skip that payment method. Each receipt goes to the account that paid for it. A receipt paid some other way, or with a card you haven't added, shows in **Receipts** as "No account", and nothing is sent to YNAB. That receipt isn't tried again once you map the card: map it for future receipts, and enter that one in YNAB yourself.
 
-**Turning it on.** In **Receipts**, click **Turn on Grab**. Receipts from before that aren't imported. Turning it off keeps your payment methods.
+**Turning it on.** In **Receipts**, click **Turn on Grab** or **Turn on Green GSM**; each has its own button. Receipts from before that aren't imported, except ones from about the last hour, because each search starts a little before the last one. Turning a sender off keeps your payment methods.
 
-**Imported receipts.** The same page lists your newest receipts (up to 50, among your last 200 imports) with their status and **Open email**, which shows the email's text in the app: what you paid for, the total and the booking number, without pictures and ads. It's read from your Gmail when you tap it, so it needs the email to still be there. Payee, date and amount are read from YNAB when you open the page, so they show what's there now, also after you edit or move one. "Not in YNAB any more" means it was deleted there. Receipts imported before December 29, 2026 show only their status, account and link. **Clear** on Recent imports doesn't empty this list.
+**Imported receipts.** The same page lists your newest receipts (up to 50, among your last 200 imports) with their status and **Open email**, which shows the email's text in the app: what you paid for, the total and the reference number, without pictures and ads. It's read from your Gmail when you tap it, so it needs the email to still be there. Payee, date and amount are read from YNAB when you open the page, so they show what's there now, also after you edit or move one. "Not in YNAB any more" means it was deleted there. Receipts imported before December 29, 2026 show only their status, account and link. **Clear** on Recent imports doesn't empty this list.
 
 **How it meets your statement.** A GCash or card receipt arrives in YNAB first, **uncleared**. When your GCash or bank statement is imported later, YNAB sees the same charge (same account, same amount, a date within 10 days) and merges it with the receipt, so you keep one transaction, not two. GrabPay Wallet receipts are **cleared** right away, because no statement will ever confirm them. So map GrabPay Wallet to an account of its own: in an account that also gets statements, no statement row matches a GrabPay receipt, and that statement shows a balance warning.
 
-**What it looks like in YNAB.** The payee is **GrabFood** or **Grab** (rides), and the memo is blank. It stays blank after the statement is matched, because YNAB keeps the receipt's memo. The email says what you bought. Receipts imported by older versions keep the memo they have.
+**What it looks like in YNAB.** The payee is **GrabFood**, **Grab** (rides) or **Green GSM**, and the memo is blank. It stays blank after the statement is matched, because YNAB keeps the receipt's memo. The email says what you bought. Receipts imported by older versions keep the memo they have.
 
 **Uncleared entries and the balance check.** Entries that no statement has confirmed yet are left out of a statement's balance check, so a charge your bank posts in the next cycle doesn't make this statement's balance look wrong. That goes for receipts and for uncleared entries you typed in yourself, which look the same. The result says how many were left out: if one stays uncleared after its statement is imported, check its amount. In a new YNAB account that has only uncleared entries, the first statement still sets the Starting Balance.
 
 **Known limits.**
 - **The receipt has to be in YNAB before the statement row.** Receipts arrive within minutes, so this only bites if you import a statement by hand in the middle of the month. If a statement row is already in YNAB when its receipt arrives, YNAB keeps both, and you delete one.
 - **The amounts have to match.** If GCash or your bank charged a different amount than the receipt total (for example a fee), YNAB can't match them, and you delete one by hand.
-- **YNAB matches on account, amount and date, not on the payee.** Any charge of the same amount in the same account within 10 days of a receipt can be merged with it, even one that isn't Grab. Check the merged transaction if two charges of the same amount are close together.
+- **YNAB matches on account, amount and date, not on the payee.** Any charge of the same amount in the same account within 10 days of a receipt can be merged with it, even one from another shop. Check the merged transaction if two charges of the same amount are close together.
 - **The run log is the only guard against a receipt imported twice.** Receipts go to YNAB without an import ID (that's what lets YNAB merge them), so YNAB can't spot a repeat. If the upload works but recording the run fails, the next check imports that receipt again, and you delete one.
 
 ## Updating to a new version

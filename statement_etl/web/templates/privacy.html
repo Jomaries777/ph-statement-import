@@ -51,14 +51,16 @@
       (<code>gmail.readonly</code>) and searches only for emails matching each enabled source's
       statement search (for example, GCash Transaction History emails, or GoTyme Bank Statement of
       Account emails, with a PDF attachment). If you turn on Grab receipts, it also searches for
-      emails titled "Your Grab E-Receipt" from <code>no-reply@grab.com</code>. Other emails are
+      emails titled "Your Grab E-Receipt" from <code>no-reply@grab.com</code>. If you turn on Green
+      GSM receipts, it also searches for payment receipts to "Green and Smart Mobility" from
+      <code>noreply@2c2p.com</code>, not those of other shops. Other emails are
       never opened. Each matching PDF
       attachment, or receipt text, is read in memory only, parsed, imported to YNAB unapproved, and
       discarded.
       No email body, PDF or statement transaction is
       stored — only a run-log entry (message ID, timestamps, source, YNAB account ID and name, status,
       created / skipped counts, and a short result message) so an email is never imported twice.
-      For a Grab receipt, the entry also has how it was paid (for a card, its last 4 digits) and
+      For a receipt, the entry also has how it was paid (for a card, its last 4 digits) and
       the IDs of the YNAB transaction and plan it went to — never the amount, the booking number,
       or what you bought. To list your
       imported receipts, the app reads their payee, date and amount from YNAB each time you open
@@ -77,7 +79,7 @@
       token, and the PDF password inputs you enter once: for GCash, your last name and the last
       4 digits of your mobile number (with more than one GCash account, also the first 7 digits
       of each number); for GoTyme, your date of birth (and for each GoalSave account, the last 5
-      digits of its GoalSave No.), and which YNAB account each way of paying for Grab goes to (for
+      digits of its GoalSave No.), and which YNAB account each way of paying in your receipts goes to (for
       a card, with its last 4 digits). They are kept
       until you turn auto-import off.</li>
     <li><strong>Turn off and delete:</strong> Clicking <strong>Turn off and delete my data</strong>

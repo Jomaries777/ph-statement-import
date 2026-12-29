@@ -15,6 +15,12 @@ from pathlib import Path
 
 from statement_etl.parsers import grab
 from statement_etl.parsers.common import StatementError
+from statement_etl.parsers.receipt import (
+    PAYMENT_GCASH,
+    PAYMENT_GRABPAY,
+    card_payment,
+    payment_label,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures/grab"
 FOOD = (FIXTURES / "food_gcash.txt").read_text(encoding="utf-8").strip()
@@ -84,13 +90,13 @@ class ParseReceiptTests(unittest.TestCase):
 
     def test_payment_ends_at_the_total_not_at_look_alike_text(self):
         cases = [
-            ("GCash 225.00 Your Trip 2.18 km", "225.00", grab.PAYMENT_GCASH),
+            ("GCash 225.00 Your Trip 2.18 km", "225.00", PAYMENT_GCASH),
             (
                 "GrabPay Wallet 1,234.50 Learn more Your Trip 2.18 km",
                 "1,234.50",
-                grab.PAYMENT_GRABPAY,
+                PAYMENT_GRABPAY,
             ),
-            ("9876 363.00 Your Trip 2.18 km", "363.00", grab.card_payment("9876")),
+            ("9876 363.00 Your Trip 2.18 km", "363.00", card_payment("9876")),
         ]
         for paid_by, total, expected in cases:
             with self.subTest(paid_by=paid_by):
@@ -155,11 +161,11 @@ class ParseReceiptTests(unittest.TestCase):
 
 class PaymentLabelTests(unittest.TestCase):
     def test_labels(self):
-        self.assertEqual(grab.card_payment("1234"), "card:1234")
-        self.assertEqual(grab.payment_label(grab.PAYMENT_GCASH), "GCash")
-        self.assertEqual(grab.payment_label(grab.PAYMENT_GRABPAY), "GrabPay Wallet")
-        self.assertEqual(grab.payment_label("card:1234"), "Card ending 1234")
-        self.assertEqual(grab.payment_label("Cash"), "Cash")
+        self.assertEqual(card_payment("1234"), "card:1234")
+        self.assertEqual(payment_label(PAYMENT_GCASH), "GCash")
+        self.assertEqual(payment_label(PAYMENT_GRABPAY), "GrabPay Wallet")
+        self.assertEqual(payment_label("card:1234"), "Card ending 1234")
+        self.assertEqual(payment_label("Cash"), "Cash")
 
 
 class ToTransactionTests(unittest.TestCase):

@@ -49,7 +49,7 @@
   <div id="page-msg" class="msg ok{% if not saved %} hidden{% endif %}">
     {%- if saved %}✓ Saved.
     {%- if not wallets_on %} To import statements too, <a href="/auto-import">choose your wallets on Auto-import</a>.{% endif %}
-    {%- if not grab_on %} To import Grab receipts too, <a href="/receipts">turn on Grab in Receipts</a>.{% endif %}
+    {%- if not any_sender_on %} To import receipts too, <a href="/receipts">turn them on in Receipts</a>.{% endif %}
     {%- endif %}</div>
 
   <div id="settings-form">
@@ -99,7 +99,7 @@
     <!-- ③ Payment methods: one row per way of paying, each to its own YNAB account -->
     <section id="card-payments" class="card{% if not gmail_connected %} disabled{% endif %}">
       <h2><span><span class="num">3</span>Payment methods</span></h2>
-      <p class="muted no-margin">For Grab receipts. Each one goes to the YNAB account of what paid
+      <p class="muted no-margin">For receipts. Each one goes to the YNAB account of what paid
         for it. GCash and card receipts merge with the statement row when it's imported.</p>
       <div class="table-wrap">
         <table id="payment-table" data-max-cards="{{ max_cards }}">
@@ -131,7 +131,7 @@
       <template id="card-template">
         {{ card_row({"last4": "", "account_id": "", "account_name": ""}) }}
       </template>
-      <p class="small-note muted">Turn Grab receipts on or off in <a href="/receipts">Receipts</a>.</p>
+      <p class="small-note muted">Choose whose receipts are read in <a href="/receipts">Receipts</a>.</p>
     </section>
 
     {%- if categorize_available %}
