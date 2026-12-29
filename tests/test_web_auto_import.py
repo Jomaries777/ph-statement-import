@@ -97,6 +97,7 @@ AUTO_IMPORT_ROUTES = (
     ("GET", "/receipts"),
     ("POST", "/api/receipts/senders"),
     ("GET", "/api/receipts/details"),
+    ("GET", "/receipts/msg1"),
     ("POST", "/api/auto-import/test"),
     ("POST", "/api/auto-import/delete"),
     ("POST", "/api/auto-import/ynab-session"),
@@ -1463,15 +1464,73 @@ class ReceiptsPageTest(AutoImportWebTest):
 
         html = self.client.get("/receipts").text
 
-        account = urllib.parse.quote(ALLOWED_EMAIL, safe="")
         for msg_id in ("msg1", "msg2"):
-            self.assertIn(f"https://mail.google.com/mail/?authuser={account}#all/{msg_id}", html)
+            self.assertIn(f'href="/receipts/{msg_id}">Open email</a>', html)
         self.assertNotIn("msg3", html)  # a statement
         self.assertIn("✓ Imported", html)
         self.assertIn("⚠ No account", html)
         self.assertIn("which has no YNAB account.", html)
         self.assertIn('data-msg-id="msg1" data-in-ynab', html)
         self.assertNotIn('data-msg-id="msg2" data-in-ynab', html)
+
+    def open_email(self, msg_id, *, text="<p>Total <b>Paid</b></p>", error=None):
+        """GET one receipt's email, with Gmail answering with this HTML (or failing)."""
+        data = base64.urlsafe_b64encode(text.encode()).decode()
+        email = {"payload": {"mimeType": "text/html", "body": {"data": data}}}
+        with (
+            mock.patch.object(gmail, "refresh_access_token", return_value="ga"),
+            mock.patch.object(gmail, "get_message", return_value=email, side_effect=error) as get,
+        ):
+            self.get_message = get
+            return self.client.get(f"/receipts/{msg_id}")
+
+    def test_open_email_shows_its_text_and_keeps_nothing(self):
+        self.imported("msg1")
+        before = copy.deepcopy((self.store.users, self.store.runs))
+
+        answer = self.open_email(
+            "msg1", text="<p>Total Paid</p><p>&lt;script&gt;x()&lt;/script&gt;"
+        )
+
+        self.assertEqual(answer.status_code, 200)
+        self.assertIn("Total Paid", answer.text)
+        self.assertIn("&lt;script&gt;x()&lt;/script&gt;", answer.text)
+        self.assertNotIn("<script>x()", answer.text)
+        self.assertEqual(answer.headers["Cache-Control"], "no-store")
+        self.get_message.assert_called_once_with("ga", "msg1")
+        self.assertEqual((self.store.users, self.store.runs), before)
+
+    def test_only_the_users_own_receipts_can_be_opened(self):
+        self.imported("msg1")
+        self.store.write_run(SUB, "statement", "gcash", status=runner.OK)
+        self.store.write_run("someone-else", "theirs", "grab", status=runner.OK)
+        for msg_id in ("statement", "theirs", "unknown", "msg1:grab", "a.b"):
+            with self.subTest(msg_id):
+                self.assertEqual(self.open_email(msg_id).status_code, 404)
+                self.get_message.assert_not_called()
+
+        self.sign_in_google(email=UNINVITED_EMAIL)
+        self.assertEqual(self.open_email("msg1").status_code, 403)
+        with self.client.session_transaction() as browser:
+            browser.clear()
+        self.assertEqual(self.open_email("msg1").status_code, 401)
+        self.get_message.assert_not_called()
+
+    def test_open_email_says_what_went_wrong(self):
+        self.imported("msg1")
+        for error, status, text in (
+            (gmail.GmailError("gone", status=404), 404, "isn&#39;t in your Gmail any more"),
+            (gmail.GmailError("revoked", status=400), 502, "Connect Gmail again"),
+            (gmail.GmailError("down"), 502, "Try again in a minute"),
+            (ValueError("secret text"), 500, "couldn&#39;t be shown"),
+        ):
+            with self.subTest(status=status, text=text):
+                answer = self.open_email("msg1", error=error)
+                self.assertEqual(answer.status_code, status)
+                self.assertIn(text, answer.text)
+                self.assertNotIn("secret text", answer.text)
+                self.assertIn("Back to Receipts", answer.text)
+        self.assertIn("no text to show", self.open_email("msg1", text="").text)
 
     def test_recent_imports_has_no_receipts_and_clearing_it_keeps_them_here(self):
         self.imported("msg1")
@@ -2707,7 +2766,21 @@ class AutoImportBrowserTest(unittest.TestCase):
         page.reload()
         expect(page.locator("#details-msg")).to_contain_text("couldn't be read from YNAB")
         expect(page.locator("#receipt-list li")).to_have_count(3)
-        expect(row.locator("a.receipt-email")).to_have_attribute("href", re.compile("#all/kept$"))
+
+        # "Open email" shows it in the app
+        html = "<table><tr><td>Total Paid</td><td>₱120.00</td></tr></table>"
+        data = base64.urlsafe_b64encode(html.encode()).decode()
+        email = {"payload": {"mimeType": "text/html", "body": {"data": data}}}
+        with (
+            mock.patch.object(gmail, "refresh_access_token", return_value="ga"),
+            mock.patch.object(gmail, "get_message", return_value=email),
+        ):
+            row.locator("a.receipt-email").click()
+            expect(page.locator("#email-lines li")).to_have_text(
+                re.compile(r"Total Paid\s*₱120.00")
+            )
+        page.click("text=Back to Receipts")
+        expect(page.locator("#receipt-list li")).to_have_count(3)
 
     def test_goalsave_asks_for_the_date_of_birth_once_in_browser(self):
         page = self.page

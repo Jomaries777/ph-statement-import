@@ -113,6 +113,8 @@ main.narrow { max-width: 920px; }
 .receipt-row + .receipt-row, .small-note + .receipt-row, .muted + .receipt-row { margin-top: 6px; }
 .receipt-amount { font-variant-numeric: tabular-nums; }
 .receipt-email { padding: 6px 0; }
+#email-lines { list-style: none; margin: 12px 0 0; padding: 0; }
+#email-lines li { padding: 3px 0; margin: 0; }
 .spaced-between { justify-content: space-between; }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); display: inline-block; }
 .dot.on { background: var(--ok); }

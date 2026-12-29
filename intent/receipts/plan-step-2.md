@@ -84,7 +84,7 @@ Also settled while building 2c:
 - Receipts imported before step 1 have no saved YNAB ID, so they show status, account and link only.
 - "Clear" on Recent imports doesn't affect this list.
 
-**Open email** goes to Gmail with the user's address and the message ID, so it opens in the right account when several are signed in.
+**Open email** shows the email's text on a page in the app (`GET /receipts/<msg_id>`, `autoimport/email_lines.py`, `templates/receipt_email.html`). It's read from Gmail each time and not stored, and only emails imported as receipts can be opened. Changed while building 2c, approved by the product owner on 2026-12-29: the link to Gmail didn't open the email.
 
 ## Order of work
 
@@ -98,7 +98,7 @@ Each part is merged and live before the next one starts.
 
 - **An existing setup stops importing.** The highest cost, so 2a ships alone and is tested with a record saved by today's version.
 - **Going back to the old version after 2a.** Once settings are saved again, the old version sees no Grab mappings and stops reading receipts until they're set up again. Statements aren't affected.
-- **The Gmail link.** Gmail doesn't document opening a message by its ID in the browser. The owner checks one link by hand before 2c is merged. If it fails, the link searches Gmail for the message instead.
+- **The Gmail link.** Gmail doesn't document opening a message by its ID in the browser. The owner checks one link by hand before 2c is merged. It failed on 2026-12-29. A link that searches Gmail would depend on the same kind of address, so the app shows the email itself.
 - **Two YNAB connections.** YNAB's refresh token works once, so the pages keep using the existing `/api/auto-import/ynab-session` and its lock. No second way to refresh is added.
 - **Saving while an import runs.** That import finishes with the settings it started with, as today.
 

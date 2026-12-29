@@ -66,7 +66,7 @@
         {%- endif %}
         <div class="receipt-row">
           <span class="badge {{ r.badge_kind }}">{{ r.badge_text }}</span>
-          <a class="receipt-email" href="{{ r.email_link }}" target="_blank" rel="noopener">Open email</a>
+          <a class="receipt-email" href="/receipts/{{ r.msg_id }}">Open email</a>
         </div>
       </li>
       {%- endfor %}

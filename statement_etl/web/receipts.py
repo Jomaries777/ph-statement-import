@@ -4,23 +4,27 @@ are read from Gmail, and the ones imported so far. Hosted mode with
 GOOGLE_CLIENT_ID only, like auto-import.
 
     GET  /receipts             - Grab on or off, and Imported receipts
+    GET  /receipts/<msg_id>    - one receipt's email, as text ("Open email")
     POST /api/receipts/senders - turn a sender on or off
     GET  /api/receipts/details - payee, date and amount of the listed receipts
 
 The run log says which emails were imported, but nothing about the purchase.
 So the page first shows what's saved (status, account and a link to the email),
 then asks for the details, which are read from YNAB each time and never stored.
+The email is read from Gmail the same way. It's shown here, not linked to in
+Gmail, because Gmail has no link to one message that works on a phone.
 Which account each payment method goes to is on /settings; importing itself is
 autoimport/receipts.py.
 """
 
-import urllib.parse
+import re
 from datetime import UTC, date, datetime, timedelta
 
 import ynab
-from flask import Blueprint, jsonify, render_template, request
+from flask import Blueprint, current_app, jsonify, make_response, render_template, request
 
-from statement_etl.autoimport import receipts, runner, store
+from statement_etl.autoimport import gmail, receipts, runner, store
+from statement_etl.autoimport.email_lines import email_lines
 from statement_etl.web import auto_import
 from statement_etl.web.limits import AUTO_IMPORT_LIMIT, limiter
 from statement_etl.web.state import error_response
@@ -32,6 +36,7 @@ blueprint = Blueprint("receipts", __name__)
 MAX_RECEIPTS = 50  # listed, among the last store.MAX_RUNS_READ imports
 # A receipt's date in YNAB may be before its email's, e.g. if the user changed it
 DATE_MARGIN = timedelta(days=30)
+MSG_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
 # =============================================================================
@@ -44,17 +49,7 @@ def _list_receipts(user: dict) -> list[dict]:
     return store.list_runs(user["sub"], limit=MAX_RECEIPTS, wanted=receipts.is_receipt_run)
 
 
-def _email_link(email: str, msg_id: str) -> str:
-    """Gmail's address for one message, in the account it's in if several are signed in.
-
-    ("juan@example.test", "18c2f0a1b2")
-    -> "https://mail.google.com/mail/?authuser=juan%40example.test#all/18c2f0a1b2"
-    """
-    account = urllib.parse.quote(email, safe="")
-    return f"https://mail.google.com/mail/?authuser={account}#all/{urllib.parse.quote(msg_id)}"
-
-
-def _format_receipt(run: dict, email: str) -> dict:
+def _format_receipt(run: dict) -> dict:
     """One receipt's run as the page shows it, before YNAB's details.
 
     {"msg_id": "18c2f0a1b2", "wallet_name": "Grab · GCash", "account_name": "GCash",
@@ -77,7 +72,6 @@ def _format_receipt(run: dict, email: str) -> dict:
         "note": note or ("" if status == runner.OK else "Nothing was sent to YNAB."),
         # Receipts from before the run kept YNAB's IDs have no details to ask for
         "in_ynab": bool(run.get("ynab_transaction_id")),
-        "email_link": _email_link(email, run["msg_id"]),
     }
 
 
@@ -100,10 +94,55 @@ def page():
         grab_on=grab_on,
         has_payment_method=has_payment_method,
         max_receipts=MAX_RECEIPTS,
-        receipts=[_format_receipt(run, user["email"]) for run in _list_receipts(user)]
-        if set_up
-        else [],
+        receipts=[_format_receipt(run) for run in _list_receipts(user)] if set_up else [],
     )
+
+
+@blueprint.get("/receipts/<msg_id>")
+@limiter.limit(AUTO_IMPORT_LIMIT)
+def email(msg_id):
+    """One receipt's email as text, read from Gmail now and not stored.
+
+    GET /receipts/18c2f0a1b2 -> 200 HTML (templates/receipt_email.html)
+    Only emails in the user's run log as receipts, so no other email can be
+    opened here. A problem is said on the page, with its HTTP status.
+    """
+    user, error = auto_import.gmail_user()
+    if error:
+        body, status = error
+        return _email_page(status, error=body.get_json()["error"])
+    if not MSG_ID_RE.fullmatch(msg_id) or not store.run_exists(
+        user["sub"], msg_id, receipts.SOURCE_KEY
+    ):
+        return _email_page(404, error="This isn't one of your imported receipts.")
+    try:
+        token = gmail.refresh_access_token(store.decrypt(user["gmail_refresh_token"]))
+        lines = email_lines(gmail.get_message(token, msg_id))
+    except gmail.GmailError as e:
+        if e.status == 404:
+            return _email_page(404, error="This email isn't in your Gmail any more.")
+        if e.status in (400, 401):  # Google no longer accepts the saved connection
+            return _email_page(
+                502, error="Gmail refused the saved connection. Connect Gmail again in Settings."
+            )
+        return _email_page(502, error="Could not reach Gmail right now. Try again in a minute.")
+    except store.DecryptError:
+        return _email_page(
+            500, error="Your saved Gmail connection couldn't be read. Connect it again in Settings."
+        )
+    except Exception as e:  # noqa: BLE001 - its text may hold the email's
+        current_app.logger.warning("Could not show a receipt email: %s", type(e).__name__)
+        return _email_page(500, error="This email couldn't be shown.")
+    if not lines:
+        return _email_page(200, error="This email has no text to show.")
+    return _email_page(200, lines=lines)
+
+
+def _email_page(status: int, **context):
+    """templates/receipt_email.html, which the browser mustn't keep either."""
+    page = make_response(render_template("receipt_email.html", **context), status)
+    page.headers["Cache-Control"] = "no-store"
+    return page
 
 
 # =============================================================================
