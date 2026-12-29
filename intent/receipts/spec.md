@@ -30,7 +30,7 @@ Receipts already in YNAB keep their memos.
 ### Receipts: auto-import
 
 - Each sender is off until the user turns it on. Someone already using Grab keeps it on.
-- One **Payment methods** table serves every sender: GCash, GrabPay Wallet, Maya Wallet (from step 5), and cards by last 4 digits, each going to a YNAB account or "Don't import".
+- One **Payment methods** table serves every sender: GCash, GrabPay Wallet, cards by last 4 digits, and QR Ph accounts by last 4 digits (from step 5), each going to a YNAB account or "Don't import".
 - **Imported receipts** lists each one with its payee, date, amount, account, and an **Open email** link. The link shows the email's text in the app, read from Gmail at that moment and not stored (changed 2026-12-29: a link into Gmail didn't open the email when the product owner tried it). Payee, date and amount are read from YNAB when the page is shown, not stored. If YNAB can't be reached, the row still shows its status and link.
 - "Clear" on Recent imports doesn't remove anything from this list.
 - Receipts imported before this change show only what was saved: account, status and the email link.
@@ -124,16 +124,16 @@ Only receipts for `GREEN AND SMART MOBILITY PHILIPPINES INC.` are read, with the
 
 One email is one transaction, for the total, also when it lists several items. The printed date is often the day before the email arrives in Manila. Not seen yet: an Apple receipt paid with Apple Account balance, or in two ways.
 
-**Maya.** The receipt for paying a shop through Maya, with the Maya wallet or with any card. 13 emails in 2026, for about 11 payments.
+**Maya.** The receipt for paying a shop through Maya, by card or by QR Ph. 13 emails in 2026, for 11 payments.
 
 | Field | Example (made up) |
 |---|---|
 | Sender and subject | `noreply@maya.ph`, `Maya \| Successful payment to <SHOP>` |
 | Amount | `You sent ₱ 1,500.00 as payment for <SHOP>` |
 | Date | `Payment Date and Time` `5 Dec 2026, 8:15PM` |
-| Paid with | `Payment Method`: a mobile number for the Maya wallet, or a card's last 4 digits |
+| Paid with | `Payment Method`: a card's last 4 digits, or for QR Ph the number of the account that paid |
 
-The mobile number is never saved or shown: it only means "Maya Wallet". Maya sometimes sends one payment's receipt twice, as two emails with the same reference number, so checking the email's ID isn't enough. Its plan settles how the second one is recognized without storing purchase details.
+Changed 2026-12-29 in [plan-step-5.md](plan-step-5.md): a number was first taken to mean "Maya Wallet", but real receipts have more than one, and none says which wallet or bank it belongs to. So the user adds each as a QR Ph account. Only its last 4 digits are saved. Maya sometimes sends one payment's receipt twice, as two emails with the same reference number, so checking the email's ID isn't enough. The run log keeps a one-way hash of the reference to recognize the second one.
 
 Looked at on 2026-12-29 and not added: Starbucks reloads and Globe bill payments don't say how they were paid, Cebu Pacific gives only a code, BPI Online's are mostly transfers and card payments, and the rest are few or not in pesos. Their purchases still come from the statements.
 
@@ -143,7 +143,7 @@ Looked at on 2026-12-29 and not added: Starbucks reloads and Globe bill payments
 
 ## Privacy
 
-- The run log also keeps the YNAB transaction and plan IDs. It never keeps a merchant, item, amount or booking ID.
+- The run log also keeps the YNAB transaction and plan IDs. From step 5 it also keeps a one-way hash of a Maya receipt's reference. It never keeps a merchant, item, amount or booking ID.
 - `privacy.html` changes in the same step as the behavior it describes.
 - "Turn off and delete" already removes the runs, so it removes the new IDs too.
 - Logs never contain a receipt's text.
@@ -159,7 +159,7 @@ Each step is its own pull request, and the app works after each one.
 | 2 | Statements, Receipts and Settings pages; imported receipts list; shared payment methods | An existing Grab user has nothing to set up again |
 | 3 | Green GSM through 2C2P, from Gmail | The receipt goes to the account its card is mapped to |
 | 4 | Apple, from Gmail | Both layouts go to the account that paid, once per email |
-| 5 | Maya, from Gmail | A payment goes to the wallet's or card's account, also once when its email comes twice |
+| 5 | Maya, from Gmail | A payment goes to the card's or QR Ph account's YNAB account, also once when its email comes twice |
 | 6 | Manual upload of receipt PDFs: Grab and Green GSM | A saved email can be imported in local mode, and uploading it again asks first |
 | 7 | Needs review | An unmapped receipt can be imported from the page, once |
 
