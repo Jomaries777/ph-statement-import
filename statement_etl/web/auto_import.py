@@ -207,6 +207,7 @@ RUN_BADGES = {
     runner.YNAB_ERROR: ("err", "✗ YNAB error"),
     runner.NO_ATTACHMENT: ("warn", "⚠ No PDF"),
     runner.NO_WALLET: ("warn", "⚠ No account"),
+    runner.SAME_PAYMENT: ("muted-badge", "Repeat email"),
 }
 
 # Wallet ids in the mappings (runner.wallet_source()): the source key for the

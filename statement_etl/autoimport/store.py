@@ -272,6 +272,15 @@ def run_exists(sub: str, msg_id: str, source_key: str) -> bool:
     return _run_document(sub, msg_id, source_key).get().exists
 
 
+def reference_seen(sub: str, reference_hash: str) -> bool:
+    """True if a run of this user was saved with this `reference_hash`: the same
+    payment came in another email (receipts.reference_hash())."""
+    # One field and no order, so Firestore needs no index set up by hand
+    same = firestore.FieldFilter("reference_hash", "==", reference_hash)
+    query = _user_document(sub).collection(RUNS).where(filter=same)
+    return bool(list(query.limit(1).stream()))
+
+
 def write_run(sub: str, msg_id: str, source_key: str, **result) -> None:
     """Record one email's import, with ran_at set to now (UTC).
 

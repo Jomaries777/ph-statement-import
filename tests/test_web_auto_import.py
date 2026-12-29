@@ -1203,6 +1203,46 @@ class SettingsTest(AutoImportWebTest):
         self.assertIn('value="1234"', html)
         self.assertIn(f'<option value="{OTHER_ACCOUNT_ID}" selected>BPI Visa</option>', html)
 
+    def test_qr_ph_accounts_are_saved_shown_and_removed(self):
+        # the same digits as a card: a different payment method
+        methods = {"cards": [self.row(last4="1234")], "qrph": [self.row(last4="1234")]}
+        self.assertEqual(self.save(self.payload(methods)).status_code, 200)
+        saved = receipts.payment_methods(self.store.get_user(SUB))
+        self.assertEqual(set(saved), {"card:1234", "qrph:1234"})
+        self.assertEqual(saved["qrph:1234"]["account_id"], OTHER_ACCOUNT_ID)
+
+        shown = self.client.get("/settings").text.split("<template")[0]
+        self.assertRegex(shown, r'<tr[^>]*data-payment="qrph"')
+        self.assertIn('aria-label="YNAB account for QR Ph account ending 1234"', shown)
+        self.assertIn('aria-label="YNAB account for Card ending 1234"', shown)
+
+        self.assertEqual(self.save(self.payload({"cards": methods["cards"]})).status_code, 200)
+        self.assertEqual(
+            set(receipts.payment_methods(self.store.get_user(SUB))),
+            {"card:1234"},
+        )
+
+    def test_wrong_qr_ph_accounts_are_refused(self):
+        too_many = [self.row(last4=f"100{n}") for n in range(settings.MAX_QRPH + 1)]
+        for qrph, error in (
+            ([self.row(last4="123")], "QR Ph account last 4 must be 4 digits."),
+            ([self.row(last4="09170001234")], "QR Ph account last 4 must be 4 digits."),
+            (
+                [self.row(last4="1234")] * 2,
+                "Two QR Ph accounts have the same last 4 digits (1234).",
+            ),
+            (too_many, "At most 5 QR Ph accounts."),
+            ("1234", "Invalid QR Ph accounts."),
+            (
+                [self.row(last4="1234", account_id="")],
+                "Choose a YNAB account for payments with QR Ph account ending 1234.",
+            ),
+        ):
+            with self.subTest(error):
+                response = self.save(self.payload({"qrph": qrph}))
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.get_json()["error"], error)
+
     def test_page_context_returns_saved_rows_in_the_post_shape(self):
         grab = {"gcash": self.row(), "cards": [self.row(last4="1234")]}
         self.assertEqual(self.save(self.payload(grab)).status_code, 200)
@@ -1492,6 +1532,22 @@ class ReceiptsPageTest(AutoImportWebTest):
         answer = self.open_email("purchase")
         self.assertEqual(answer.status_code, 200)
         self.assertIn("Apple receipt email", answer.text)
+
+    def test_maya_receipts_are_listed_with_the_repeat_marked(self):
+        self.assertIn("Turn on Maya", self.client.get("/receipts").text)
+        self.client.post("/api/receipts/senders", json={"maya_receipt": True})
+        self.assertIs(self.store.get_user(SUB)["receipt_senders"]["maya_receipt"], True)
+
+        store_run = {"wallet_name": "Maya · QR Ph account ending 5678", "account_name": ""}
+        note = "Same payment as another email, so it wasn't added again."
+        self.store.write_run(
+            SUB, "repeat", "maya_receipt", status=runner.SAME_PAYMENT, message=note, **store_run
+        )
+        listed = self.client.get("/receipts").text
+        self.assertIn("Maya receipt</strong>", listed)
+        self.assertIn('<span class="badge muted-badge">Repeat email</span>', listed)
+        self.assertIn("so it wasn&#39;t added again.", listed)
+        self.assertIn("paid with QR Ph account ending 5678", listed)
 
     def test_switching_needs_a_sender_and_finished_settings(self):
         for body in ({}, {"grab": "yes"}, {"2c2p": True}, {"grab": True, "2c2p": True}, []):
@@ -2664,11 +2720,24 @@ class AutoImportBrowserTest(unittest.TestCase):
         for _ in range(settings.MAX_CARDS - 1):
             page.click("#add-card-btn")
         expect(page.locator("#add-card-btn")).to_be_disabled()
-        page.locator('tr[data-payment="card"] .remove-card-btn').last.click()
+        page.locator('tr[data-payment="card"] .remove-last4-btn').last.click()
         expect(page.locator("#add-card-btn")).to_be_enabled()
         for _ in range(settings.MAX_CARDS - 2):
-            page.locator('tr[data-payment="card"] .remove-card-btn').last.click()
+            page.locator('tr[data-payment="card"] .remove-last4-btn').last.click()
         expect(page.locator('tr[data-payment="card"]')).to_have_count(1)
+        #    A QR Ph account works the same, with its own cap
+        page.click("#add-qrph-btn")
+        qrph = page.locator('tr[data-payment="qrph"]')
+        expect(page.locator("#save-msg")).to_contain_text("QR Ph account last 4 must be 4 digits.")
+        expect(page.locator("#save-btn")).to_be_disabled()
+        qrph.locator("input[data-last4]").fill("9876")  # as the card: that's fine
+        expect(page.locator("#save-msg")).to_be_hidden()
+        page.click("#add-qrph-btn")
+        qrph.last.locator("input[data-last4]").fill("9876")
+        expect(page.locator("#save-msg")).to_contain_text("Two QR Ph accounts have the same")
+        qrph.last.locator(".remove-last4-btn").click()
+        expect(qrph).to_have_count(1)
+        qrph.locator(".account-select").select_option(fake_ynab.NEW_ACCOUNT_ID)
         self.save("/api/settings")
         expect(page.locator("#page-msg")).to_contain_text("Saved")
 
@@ -2788,6 +2857,8 @@ class AutoImportBrowserTest(unittest.TestCase):
         expect(page.locator('tr[data-payment="grabpay"] .account-select')).to_have_value("")
         expect(card.locator("input[data-last4]")).to_have_value("9876")
         expect(card.locator(".account-select")).to_have_value(fake_ynab.EXISTING_ACCOUNT_ID)
+        expect(qrph.locator("input[data-last4]")).to_have_value("9876")
+        expect(qrph.locator(".account-select")).to_have_value(fake_ynab.NEW_ACCOUNT_ID)
 
         # 8. Turn off and delete
         with mock.patch.object(gmail, "revoke"):

@@ -280,6 +280,15 @@ class RunTest(StoreTestCase):
         path = f"auto_import_users/{SUB}/runs/msg-1:gcash"
         self.assertEqual(self.firestore.reads, [("get", path)])
 
+    def test_reference_seen(self):
+        store.write_run(SUB, "msg-1", "maya_receipt", status="ok", reference_hash="abc")
+        store.write_run(SUB, "msg-2", "gcash", status="ok")
+        self.assertTrue(store.reference_seen(SUB, "abc"))
+        self.assertFalse(store.reference_seen(SUB, "def"))
+        self.assertFalse(store.reference_seen("someone-else", "abc"))
+        store.clear_runs(SUB)  # hidden on the page, still known
+        self.assertTrue(store.reference_seen(SUB, "abc"))
+
     def test_list_runs_newest_first(self):
         times = [datetime(2026, 10, 1, tzinfo=UTC) + timedelta(minutes=n) for n in range(3)]
         for number, ran_at in enumerate(times):
@@ -341,6 +350,7 @@ class FakeStoreTest(StoreTestCase):
         "set_last_checked",
         "save_ynab_tokens",
         "run_exists",
+        "reference_seen",
         "write_run",
         "list_runs",
         "clear_runs",

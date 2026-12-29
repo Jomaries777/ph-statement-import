@@ -1,11 +1,11 @@
 # Plan: receipts, step 5, Maya (from intent.md 2026-12-29)
-From: [spec.md](spec.md). Status: draft, waiting for the product owner's approval.
+From: [spec.md](spec.md). Status: approved 2026-12-29.
 
 Step 5 reads the receipts Maya sends after a shop is paid through it, as Grab's, Green GSM's and Apple's are read today. Accepted when a payment goes to the YNAB account that paid, and only once when its email comes twice.
 
 ## Decisions
 
-These need the product owner's approval.
+Approved by the product owner.
 
 1. **A number on the receipt is an account the user adds, not "Maya Wallet".** This changes the spec. Payments by QR Ph show the number of the account that paid. The owner's receipts have two different numbers, and nothing in the email says which wallet or bank each belongs to. So Settings gets **+ Add a QR Ph account**, by last 4 digits, as cards work today. Only those 4 digits are saved, never the full number.
 2. **One payment is one transaction, even if its email comes twice.** Both emails have the same reference number. The first is imported. The second is listed in Imported receipts with "Same payment as another email, so it wasn't added again", and nothing goes to YNAB.
@@ -63,14 +63,14 @@ A card becomes `card:1234`, the same key as for the other senders. An account nu
 
 **Recognizing the second email.** The reference is a long random code. The run log saves a one-way hash of it, which can't be turned back into the reference and says nothing about the purchase. Before importing, the app looks for a run of the same user with the same hash:
 
-- Found, whatever its status: the new email is recorded as the same payment. If the first one had a problem, its message already says what to do, and repeating it could add the payment twice.
+- Found, whatever its status: the new email is recorded as the same payment. It has a status of its own, shown as "Repeat email", because "Imported" would say that something was added. If the first one had a problem, its message already says what to do, and repeating it could add the payment twice.
 - Not found: it's imported, and the hash is saved with its run.
 
 A method set to "Don't import" still records nothing, for either email. "Clear" keeps the hashes, and "Turn off and delete" removes them. Other senders' runs don't change.
 
 ## Order of work
 
-1. Made-up emails built like the real ones: a card, QR Ph, one through Hide My Email, one with purchase details. Then the parser, tests first.
+1. Made-up emails built like the real ones: a card, and QR Ph with purchase details. One through Hide My Email isn't needed: only the sender's address differs, and the app reads that only through the Gmail search. Then the parser, tests first.
 2. The QR Ph key, and adding, saving and removing accounts in Settings.
 3. Maya in the list of senders, and the check for a second email.
 4. Open email. The tests of the other senders must pass unchanged.

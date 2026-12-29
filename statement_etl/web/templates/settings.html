@@ -19,21 +19,23 @@
 </select>
 {%- endmacro %}
 
-{#- A saved card (or, with an empty `card`, the blank row "+ Add a card" copies) #}
-{%- macro card_row(card) %}
-<tr data-payment="card">
+{#- A saved card or QR Ph account, by its last 4 digits (or, with an empty `saved`,
+    the blank row "+ Add a card" or "+ Add a QR Ph account" copies) #}
+{%- macro last4_row(payment, noun, saved) %}
+{%- set title = noun[0]|upper ~ noun[1:] %}
+<tr data-payment="{{ payment }}">
   <td class="wallet-cell">
     <div class="input-field">
-      <input type="text" data-last4 aria-label="Card last 4 digits"
-             placeholder="Last 4 digits" value="{{ card.last4 }}"
+      <input type="text" data-last4 aria-label="{{ title }} last 4 digits"
+             placeholder="Last 4 digits" value="{{ saved.last4 }}"
              autocomplete="off" inputmode="numeric" maxlength="4">
-      <span class="field-note muted">Card last 4 digits</span>
+      <span class="field-note muted">{{ title }} last 4 digits</span>
     </div>
   </td>
-  <td class="account-cell">{{ account_select("Card ending " ~ card.last4 if card.last4 else "card", card) }}</td>
+  <td class="account-cell">{{ account_select(title ~ " ending " ~ saved.last4 if saved.last4 else noun, saved) }}</td>
   <td class="test-cell">
-    <button type="button" class="secondary small-btn remove-card-btn"
-            aria-label="Remove this card">Remove</button>
+    <button type="button" class="secondary small-btn remove-last4-btn"
+            aria-label="Remove this {{ noun }}">Remove</button>
   </td>
 </tr>
 {%- endmacro %}
@@ -100,9 +102,9 @@
     <section id="card-payments" class="card{% if not gmail_connected %} disabled{% endif %}">
       <h2><span><span class="num">3</span>Payment methods</span></h2>
       <p class="muted no-margin">For receipts. Each one goes to the YNAB account of what paid
-        for it. GCash and card receipts merge with the statement row when it's imported.</p>
+        for it. GCash, card and QR Ph receipts merge with the statement row when it's imported.</p>
       <div class="table-wrap">
-        <table id="payment-table" data-max-cards="{{ max_cards }}">
+        <table id="payment-table" data-max-card="{{ max_cards }}" data-max-qrph="{{ max_qrph }}">
           <thead>
             <tr><th>Paid with</th><th>YNAB account</th><th></th></tr>
           </thead>
@@ -118,19 +120,28 @@
               <td></td>
             </tr>
             {%- for card in payment_methods.cards %}
-            {{ card_row(card) }}
+            {{ last4_row("card", "card", card) }}
+            {%- endfor %}
+            {%- for account in payment_methods.qrph %}
+            {{ last4_row("qrph", "QR Ph account", account) }}
             {%- endfor %}
             <tr class="add-wallet-row">
               <td colspan="3">
                 <button type="button" id="add-card-btn" class="secondary small-btn">+ Add a card</button>
+                <button type="button" id="add-qrph-btn" class="secondary small-btn">+ Add a QR Ph account</button>
               </td>
             </tr>
           </tbody>
         </table>
       </div>
       <template id="card-template">
-        {{ card_row({"last4": "", "account_id": "", "account_name": ""}) }}
+        {{ last4_row("card", "card", {"last4": "", "account_id": "", "account_name": ""}) }}
       </template>
+      <template id="qrph-template">
+        {{ last4_row("qrph", "QR Ph account", {"last4": "", "account_id": "", "account_name": ""}) }}
+      </template>
+      <p class="small-note muted">A QR Ph account is the wallet or bank you scan a QR code with. Maya
+        receipts show its number, so add it by its last 4 digits.</p>
       <p class="small-note muted">Choose whose receipts are read in <a href="/receipts">Receipts</a>.</p>
     </section>
 

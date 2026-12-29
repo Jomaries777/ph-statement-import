@@ -1,6 +1,6 @@
 """
 ph-statement-import - what the receipt parsers share (grab.py, green_gsm.py,
-apple.py).
+apple.py, maya_receipt.py).
 
 A receipt parser reads one email's text into a Receipt, or raises a
 StatementError whose message is shown to the user. This has the Receipt, the
@@ -11,6 +11,7 @@ payment keys, and helpers to cut fields out of the text:
     to_total(), parse_date()
     payment_key("1234")   -> "card:1234", what Settings maps to a YNAB account
     payment_label("card:1234") -> "Card ending 1234", for showing it
+    qrph_payment("1234")  -> "qrph:1234", an account that paid by QR Ph
     to_transaction(...)   - the Receipt as a neutral Transaction (transaction.py)
 
 The same card has the same key whoever the receipt is from, so it's set up once.
@@ -29,6 +30,7 @@ from statement_etl.transaction import Transaction
 PAYMENT_GCASH = "gcash"
 PAYMENT_GRABPAY = "grabpay"
 CARD_PREFIX = "card:"
+QRPH_PREFIX = "qrph:"
 
 # What a receipt prints as its payment method -> payment key.
 PAYMENT_KEYS = {"GCash": PAYMENT_GCASH, "GrabPay Wallet": PAYMENT_GRABPAY}
@@ -50,7 +52,8 @@ class Receipt:
     booking_id: str  # the sender's own number for it
     date: date  # the local (Manila) date printed on it
     total: Decimal  # pesos paid
-    payment: str  # a key from payment_key()
+    payment: str  # a key from payment_key(), card_payment() or qrph_payment()
+    payee: str = ""  # the shop, for a sender whose receipts are from many
 
 
 # =============================================================================
@@ -66,6 +69,14 @@ def card_payment(last4: str) -> str:
     return CARD_PREFIX + last4
 
 
+def qrph_payment(last4: str) -> str:
+    """The payment key for a wallet or bank account that paid by QR Ph.
+
+    "1234" -> "qrph:1234"
+    """
+    return QRPH_PREFIX + last4
+
+
 def payment_label(payment: str) -> str:
     """A payment key in words; a key that is not known is returned as it is.
 
@@ -75,6 +86,8 @@ def payment_label(payment: str) -> str:
         return PAYMENT_LABELS[payment]
     if payment.startswith(CARD_PREFIX):
         return f"Card ending {payment[len(CARD_PREFIX) :]}"
+    if payment.startswith(QRPH_PREFIX):
+        return f"QR Ph account ending {payment[len(QRPH_PREFIX) :]}"
     return payment
 
 

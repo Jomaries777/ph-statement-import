@@ -10,8 +10,8 @@ The wallets and their PDF passwords are on /auto-import. Each page saves only
 its own fields, so neither erases the other's. The Google sign-in, YNAB token
 and saving helpers are in web/auto_import.py.
 
-A payment method (GCash, GrabPay Wallet, a card's last 4 digits) goes to one
-YNAB account, whichever sender the receipt is from (autoimport/receipts.py).
+A payment method (GCash, GrabPay Wallet, or the last 4 digits of a card or a QR
+Ph account) goes to one YNAB account, whichever sender the receipt is from (autoimport/receipts.py).
 """
 
 import re
@@ -21,10 +21,13 @@ from flask import Blueprint, jsonify, render_template, request
 from statement_etl.autoimport import receipts, store
 from statement_etl.categorize import MIN_CONFIDENCE
 from statement_etl.parsers.receipt import (
+    CARD_PREFIX,
     PAYMENT_GCASH,
     PAYMENT_GRABPAY,
+    QRPH_PREFIX,
     card_payment,
     payment_label,
+    qrph_payment,
 )
 from statement_etl.web import auto_import, config
 from statement_etl.web.limits import AUTO_IMPORT_LIMIT, limiter
@@ -33,7 +36,8 @@ from statement_etl.web.state import error_response
 blueprint = Blueprint("settings", __name__)
 
 MAX_CARDS = 5
-CARD_LAST4_RE = re.compile(r"\d{4}")
+MAX_QRPH = 5
+LAST4_RE = re.compile(r"\d{4}")
 
 
 # =============================================================================
@@ -49,7 +53,8 @@ def _payment_rows(user: dict) -> dict:
     -> {"gcash": {"enabled": True, "account_id": "a1", "account_name": "GCash"},
         "grabpay": {"enabled": False, "account_id": "", "account_name": ""},
         "cards": [{"last4": "1234", "enabled": True, "account_id": "a2",
-                   "account_name": "BPI"}]}
+                   "account_name": "BPI"}],
+        "qrph": []}  # accounts that pay by QR Ph, like the cards
 
     Nothing saved (or unreadable) shows the same rows, all off.
     """
@@ -58,14 +63,19 @@ def _payment_rows(user: dict) -> dict:
     except (store.DecryptError, ValueError):
         saved = {}
     off = {"enabled": False, "account_id": "", "account_name": ""}
+
+    def rows_with(prefix: str) -> list[dict]:
+        return [
+            {"last4": payment.removeprefix(prefix), **off, **row}
+            for payment, row in saved.items()
+            if payment.startswith(prefix)
+        ]
+
     return {
         "gcash": {**off, **saved.get(PAYMENT_GCASH, {})},
         "grabpay": {**off, **saved.get(PAYMENT_GRABPAY, {})},
-        "cards": [
-            {"last4": payment.removeprefix("card:"), **off, **row}
-            for payment, row in saved.items()
-            if payment.startswith("card:")
-        ],
+        "cards": rows_with(CARD_PREFIX),
+        "qrph": rows_with(QRPH_PREFIX),
     }
 
 
@@ -90,6 +100,7 @@ def page():
         payment_methods=_payment_rows(user),
         any_sender_on=any(receipts.saved_senders(user).values()),
         max_cards=MAX_CARDS,
+        max_qrph=MAX_QRPH,
         categorize_available=config.CATEGORIZE_AVAILABLE,
         categorize=bool(user.get("categorize")),
         min_confidence=MIN_CONFIDENCE,
@@ -132,6 +143,7 @@ def _validate_payment_methods(raw: object) -> tuple[dict | None, str | None]:
     -> ({"gcash": {"account_id": "a1", "account_name": "GCash", "enabled": True},
          "card:1234": {"account_id": "a2", "account_name": "BPI", "enabled": True}}, None)
 
+    "qrph" is a list like "cards", saved as "qrph:1234".
     Payment methods may share a YNAB account with each other and with the
     wallets: a receipt is one transaction, so there's no balance check to conflict.
     """
@@ -144,23 +156,27 @@ def _validate_payment_methods(raw: object) -> tuple[dict | None, str | None]:
             if err:
                 return None, err
             cleaned[payment] = row
-    cards = raw.get("cards") or []
-    if not isinstance(cards, list):
-        return None, "Invalid cards."
-    if len(cards) > MAX_CARDS:
-        return None, f"At most {MAX_CARDS} cards."
-    for card in cards:
-        last4 = card.get("last4") if isinstance(card, dict) else None
-        last4 = last4.strip() if isinstance(last4, str) else ""
-        if not CARD_LAST4_RE.fullmatch(last4):
-            return None, "Card last 4 must be 4 digits."
-        payment = card_payment(last4)
-        if payment in cleaned:
-            return None, f"Two cards have the same last 4 digits ({last4})."
-        row, err = _clean_payment_row(card, payment_label(payment))
-        if err:
-            return None, err
-        cleaned[payment] = row
+    for field, noun, most, payment_of in (
+        ("cards", "card", MAX_CARDS, card_payment),
+        ("qrph", "QR Ph account", MAX_QRPH, qrph_payment),
+    ):
+        rows = raw.get(field) or []
+        if not isinstance(rows, list):
+            return None, f"Invalid {noun}s."
+        if len(rows) > most:
+            return None, f"At most {most} {noun}s."
+        for given in rows:
+            last4 = given.get("last4") if isinstance(given, dict) else None
+            last4 = last4.strip() if isinstance(last4, str) else ""
+            if not LAST4_RE.fullmatch(last4):
+                return None, f"{noun[0].upper()}{noun[1:]} last 4 must be 4 digits."
+            payment = payment_of(last4)
+            if payment in cleaned:
+                return None, f"Two {noun}s have the same last 4 digits ({last4})."
+            row, err = _clean_payment_row(given, payment_label(payment))
+            if err:
+                return None, err
+            cleaned[payment] = row
     return cleaned, None
 
 

@@ -10,41 +10,48 @@ const state = {
   saving: false,
 };
 
-// ---- payment methods: one row per way of paying (gcash, grabpay, each card) ----
+// ---- payment methods: one row per way of paying (gcash, grabpay, each card and QR Ph account) ----
 
 function paymentRows() {
   return Array.from(document.querySelectorAll("#payment-table tbody tr[data-payment]"));
 }
 
-function cardRows() {
-  return paymentRows().filter((row) => row.dataset.payment === "card");
+// The rows added by their last 4 digits: payment is "card" or "qrph"
+function last4Rows(payment) {
+  return paymentRows().filter((row) => row.dataset.payment === payment);
 }
 
-function cardLast4(row) {
+function rowLast4(row) {
   return row.querySelector("input[data-last4]").value.trim();
 }
 
 function paymentMethods() {
+  const withLast4 = (row) => ({ last4: rowLast4(row), ...readAccount(row) });
   const byPayment = (payment) => readAccount(paymentRows().find((r) => r.dataset.payment === payment));
   return {
     gcash: byPayment("gcash"),
     grabpay: byPayment("grabpay"),
-    cards: cardRows().map((row) => ({ last4: cardLast4(row), ...readAccount(row) })),
+    cards: last4Rows("card").map(withLast4),
+    qrph: last4Rows("qrph").map(withLast4),
   };
 }
 
 // The same checks as the server's (_validate_payment_methods in settings.py)
-function cardsMessage() {
-  const digits = cardRows().map(cardLast4);
-  if (digits.some((d) => !/^\d{4}$/.test(d))) return "Card last 4 must be 4 digits.";
-  if (new Set(digits).size < digits.length) return "Two cards have the same last 4 digits.";
+function last4Message() {
+  for (const [payment, noun] of [["card", "card"], ["qrph", "QR Ph account"]]) {
+    const digits = last4Rows(payment).map(rowLast4);
+    if (digits.some((d) => !/^\d{4}$/.test(d))) {
+      return `${noun[0].toUpperCase()}${noun.slice(1)} last 4 must be 4 digits.`;
+    }
+    if (new Set(digits).size < digits.length) return `Two ${noun}s have the same last 4 digits.`;
+  }
   return "";
 }
 
 function wirePaymentRow(row) {
   const last4 = row.querySelector("input[data-last4]");
   if (last4) last4.addEventListener("input", refreshState);
-  const remove = row.querySelector(".remove-card-btn");
+  const remove = row.querySelector(".remove-last4-btn");
   if (remove) {
     remove.addEventListener("click", () => {
       row.remove();
@@ -53,9 +60,9 @@ function wirePaymentRow(row) {
   }
 }
 
-// A blank card row from the page's template, with this plan's accounts in its select
-function addCard() {
-  const row = $("card-template").content.firstElementChild.cloneNode(true);
+// A blank card or QR Ph row from the page's template, with this plan's accounts in its select
+function addLast4Row(payment) {
+  const row = $(`${payment}-template`).content.firstElementChild.cloneNode(true);
   fillAccountSelect(row.querySelector(".account-select"));
   $("payment-table").querySelector(".add-wallet-row").before(row);
   wirePaymentRow(row);
@@ -72,10 +79,11 @@ function refreshState() {
   $("plan").disabled = !state.ynabConnected;
   $("card-ynab").classList.toggle("complete", state.ynabConnected && !!planId);
   accountSelects().forEach((select) => { select.disabled = !state.accountsLoaded; });
-  $("add-card-btn").disabled =
-    !state.accountsLoaded || cardRows().length >= Number($("payment-table").dataset.maxCards);
+  const { maxCard, maxQrph } = $("payment-table").dataset;
+  $("add-card-btn").disabled = !state.accountsLoaded || last4Rows("card").length >= Number(maxCard);
+  $("add-qrph-btn").disabled = !state.accountsLoaded || last4Rows("qrph").length >= Number(maxQrph);
 
-  const problem = cardsMessage();
+  const problem = last4Message();
   if (problem) {
     message("save-msg", problem);
     state.shownProblem = problem;
@@ -201,7 +209,8 @@ async function deleteAllData() {
 $("connect-btn").addEventListener("click", startYnabLogin);
 $("reconnect-ynab-btn").addEventListener("click", startYnabLogin);
 $("plan").addEventListener("change", choosePlan);
-$("add-card-btn").addEventListener("click", addCard);
+$("add-card-btn").addEventListener("click", () => addLast4Row("card"));
+$("add-qrph-btn").addEventListener("click", () => addLast4Row("qrph"));
 $("save-btn").addEventListener("click", saveSettings);
 if ($("delete-btn")) $("delete-btn").addEventListener("click", deleteAllData);
 paymentRows().forEach(wirePaymentRow);
