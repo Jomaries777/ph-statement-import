@@ -1,5 +1,5 @@
 # Plan: receipts, steps 0 and 1 (from intent.md 2026-12-29)
-From: [spec.md](spec.md), approved 2026-12-29. Status: draft, for approval.
+From: [spec.md](spec.md), approved 2026-12-29. Status: approved 2026-12-29.
 
 Two pull requests. Step 1 starts only when step 0's result is recorded in the spec and is one the spec says to build on. Steps 2 to 5 get their own plans.
 
