@@ -10,6 +10,8 @@ import unittest
 from datetime import date, datetime
 from decimal import Decimal
 
+import ynab
+
 from statement_etl.transaction import Transaction, transaction_ref
 from statement_etl.ynab_api import format as ynab_format
 from tests.fakes import ynab_txn
@@ -152,6 +154,39 @@ class ToYnabReceiptTest(unittest.TestCase):
         for key in ("date", "payee_name", "amount", "memo", "flag_color"):
             self.assertEqual(receipt[key], statement_row[key])
         self.assertEqual(receipt["date"], "2026-12-06")
+
+
+class WaitsForStatementTest(unittest.TestCase):
+    def test_uncleared_entry(self):
+        cases = {
+            "receipt, blank memo": ynab_txn(cleared="uncleared"),
+            "older receipt": ynab_txn(cleared="uncleared", memo=GRAB_TXN.memo),
+            "entered by hand": ynab_txn(cleared="uncleared", memo="Lunch with friends"),
+        }
+        for name, transaction in cases.items():
+            with self.subTest(name):
+                self.assertTrue(ynab_format.waits_for_statement(transaction))
+
+    def test_the_sdks_own_status(self):
+        # the SDK returns an enum, not a plain string
+        status = ynab.TransactionClearedStatus.UNCLEARED
+        self.assertTrue(ynab_format.waits_for_statement(ynab_txn(cleared=status)))
+
+    def test_others_dont_wait(self):
+        cases = {
+            "cleared": ynab_txn(cleared="cleared"),
+            "reconciled": ynab_txn(cleared="reconciled"),
+            "imported": ynab_txn(cleared="uncleared", import_id="ETLPH:aaa"),
+            "matched with a statement row": ynab_txn(
+                cleared="uncleared", matched_transaction_id="txn-statement-1"
+            ),
+            "other side of a transfer": ynab_txn(
+                cleared="uncleared", transfer_account_id="acc-other"
+            ),
+        }
+        for name, transaction in cases.items():
+            with self.subTest(name):
+                self.assertFalse(ynab_format.waits_for_statement(transaction))
 
 
 class IsReceiptTest(unittest.TestCase):

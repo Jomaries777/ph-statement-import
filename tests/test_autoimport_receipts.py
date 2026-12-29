@@ -80,6 +80,11 @@ class ImportTest(ReceiptTest):
         self.assertEqual((run["account_id"], run["account_name"]), (ACCOUNT_ID, "GCash"))
         self.assertEqual((run["wallet"], run["wallet_name"]), ("grab", "Grab · GCash"))
         self.assertEqual(run["received_at"], base.NEW)
+        # which YNAB transaction it became, and nothing about the purchase
+        self.assertIsNone(transactions[0]["memo"])
+        self.assertEqual((run["ynab_transaction_id"], run["plan_id"]), ("txn-grab", PLAN_ID))
+        for purchase in ("750", "A-A1FOOD0000001AV", "Sample"):
+            self.assertNotIn(purchase, str(run))
 
     def test_grabpay_receipt_is_cleared(self):
         self.add_user({grab.PAYMENT_GRABPAY: GRABPAY})
@@ -103,6 +108,7 @@ class ImportTest(ReceiptTest):
             " Map it for future receipts, and enter this one in YNAB yourself.",
         )
         self.assertEqual((run["account_id"], run["created"]), ("", 0))
+        self.assertNotIn("ynab_transaction_id", run)
 
     def test_dont_import_method_is_skipped(self):
         self.add_user({"gcash": GCASH, grab.card_payment("1234"): DONT_IMPORT})

@@ -174,6 +174,7 @@ class CheckEndingBalanceTest(MockedYnabTest):
                 "difference": Decimal("0"),
                 "matches": True,
                 "new_account": None,
+                "waiting": None,
             },
         )
         self.api.get_account_by_id.assert_called_once_with(PLAN_ID, ACCOUNT_ID)
@@ -181,12 +182,16 @@ class CheckEndingBalanceTest(MockedYnabTest):
 
     def test_as_of_compares_the_balance_on_that_day(self):
         # YNAB's whole balance is 250.00 (a later entry), but 500.00 on the statement's last day
-        with mock.patch.object(balance, "balance_as_of", return_value=Decimal("500.00")) as as_of:
+        waiting = {"count": 1, "total": Decimal("-363.00")}
+        with mock.patch.object(
+            balance, "read_balance_as_of", return_value=(Decimal("500.00"), waiting)
+        ) as as_of:
             check = client.check_ending_balance(
                 Decimal("500.00"), ACCOUNT_ID, PLAN_ID, "token", as_of=date(2026, 11, 30)
             )
         as_of.assert_called_once_with(PLAN_ID, ACCOUNT_ID, date(2026, 11, 30), "token")
         self.assertEqual(check["ynab_after"], Decimal("500.00"))
+        self.assertEqual(check["waiting"], waiting)
         self.assertTrue(check["matches"])
         self.api.get_account_by_id.assert_not_called()
 

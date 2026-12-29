@@ -674,6 +674,10 @@ def _import_rows(
         notes.append("Imported, but YNAB's balance couldn't be checked.")
     elif not imported.ending_check["matches"]:
         notes.append("The YNAB balance doesn't match the statement's ending balance.")
+    waiting = (imported.ending_check or {}).get("waiting")
+    if waiting:  # how many, not the amount: this message is stored
+        entries = "entry isn't" if waiting["count"] == 1 else "entries aren't"
+        notes.append(f"{waiting['count']} uncleared {entries} counted in the balance check.")
     if imported.unlinked_transfers:
         notes.append(unlinked_message(source, len(imported.unlinked_transfers)))
     result["message"] = " ".join(notes)

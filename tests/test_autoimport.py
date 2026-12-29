@@ -686,6 +686,21 @@ class RunStatusTest(RunnerTest):
         run = self.poll_one()
         self.assertEqual((run["status"], run["created"]), (runner.BALANCE_MISMATCH, 3))
 
+    def test_entries_not_counted_in_the_balance_check(self):
+        cases = {
+            1: "1 uncleared entry isn't counted in the balance check.",
+            2: "2 uncleared entries aren't counted in the balance check.",
+        }
+        for count, message in cases.items():
+            with self.subTest(count):
+                self.store.runs.clear()
+                result = imported()
+                result.ending_check["waiting"] = {"count": count, "total": Decimal("-480.00")}
+                self.import_statement.return_value = result
+                run = self.poll_one()
+                # the run is stored, so it has no amount
+                self.assertEqual((run["status"], run["message"]), (runner.OK, message))
+
     def test_ynab_rejecting_the_upload_is_recorded(self):
         self.import_statement.side_effect = ynab.ApiException(status=400, reason="Bad Request")
         run = self.poll_one()
