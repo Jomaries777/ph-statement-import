@@ -1472,6 +1472,27 @@ class ReceiptsPageTest(AutoImportWebTest):
         self.assertEqual(answer.status_code, 200)
         self.assertIn("Green GSM receipt email", answer.text)
 
+    def test_apple_receipts_are_listed_and_open(self):
+        saved = {"grab": True, "green_gsm": True}  # from before Apple: it's off
+        methods = self.store.encrypt(json.dumps({"gcash": self.GCASH}))
+        self.store.users[SUB].update(payment_methods=methods, receipt_senders=saved)
+        self.assertIn("Turn on Apple", self.client.get("/receipts").text)
+        self.client.post("/api/receipts/senders", json={"apple": True})
+        self.assertEqual(self.store.get_user(SUB)["receipt_senders"], {**saved, "apple": True})
+
+        self.store.write_run(
+            SUB,
+            "purchase",
+            "apple",
+            wallet_name="Apple · GCash",
+            account_name="GCash",
+            status=runner.OK,
+        )
+        self.assertIn("Apple receipt</strong>", self.client.get("/receipts").text)
+        answer = self.open_email("purchase")
+        self.assertEqual(answer.status_code, 200)
+        self.assertIn("Apple receipt email", answer.text)
+
     def test_switching_needs_a_sender_and_finished_settings(self):
         for body in ({}, {"grab": "yes"}, {"2c2p": True}, {"grab": True, "2c2p": True}, []):
             with self.subTest(body):

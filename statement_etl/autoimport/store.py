@@ -23,7 +23,7 @@ document per account, in the project's (default) database:
         payment_methods: (encrypted JSON {payment: {account_id, account_name, enabled}}:
                           the YNAB account for each way of paying a receipt,
                           "gcash", "grabpay", "card:1234"; receipts.payment_methods())
-        receipt_senders: {"grab": True, "green_gsm": False}  (whose receipts
+        receipt_senders: {"grab": True, "apple": False}  (whose receipts
                           are read; receipts.sender_enabled())
         grab_payments: the same as payment_methods, saved when Grab was the only
                        sender. Read until the settings are saved again, which

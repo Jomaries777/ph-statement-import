@@ -1,5 +1,5 @@
 # Plan: receipts, step 4, Apple (from intent.md 2026-12-29)
-From: [spec.md](spec.md). Status: draft, waiting for approval.
+From: [spec.md](spec.md). Status: approved 2026-12-29.
 
 Step 4 reads Apple receipts from Gmail (subscriptions, iCloud+, App Store), as Grab's and Green GSM's are read today. Accepted when both of Apple's layouts go to the YNAB account that paid, once per email.
 

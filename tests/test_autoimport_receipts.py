@@ -23,6 +23,8 @@ GCASH_FOOD = (FIXTURES / "food_gcash.txt").read_text()
 GRABPAY_RIDE = (FIXTURES / "ride_grabpay.txt").read_text()
 CARD_RIDE = (FIXTURES / "ride_card.txt").read_text()
 GREEN_GSM_RIDE = (FIXTURES.parent / "green_gsm/ride_card.html").read_text()
+APPLE_LAYOUT_1 = (FIXTURES.parent / "apple/subscription_gcash.html").read_text()
+APPLE_LAYOUT_2 = (FIXTURES.parent / "apple/two_items_gcash.html").read_text()
 
 GCASH = {"account_id": ACCOUNT_ID, "account_name": "GCash", "enabled": True}
 GRABPAY = {"account_id": base.OTHER_ACCOUNT_ID, "account_name": "GrabPay", "enabled": True}
@@ -294,7 +296,8 @@ class GreenGsmTest(ReceiptTest):
         self.upload.assert_not_called()
 
     def test_only_the_senders_that_are_on_are_searched(self):
-        for on in ({"grab"}, {"green_gsm"}, {"grab", "green_gsm"}, set()):
+        every = set(receipts.SENDERS)
+        for on in ({"grab"}, {"green_gsm"}, {"apple"}, every - {"apple"}, every, set()):
             with self.subTest(on):
                 self.gmail.searches.clear()
                 self.add_user(self.CARD, receipt_senders={key: True for key in on})
@@ -330,6 +333,69 @@ class GreenGsmTest(ReceiptTest):
         self.assertIn("green_gsm", text)
         for private in ("1000000001", "Juan", "1,150", "1234"):
             self.assertNotIn(private, text)
+
+
+class AppleTest(ReceiptTest):
+    """Apple's receipts, in both layouts."""
+
+    PRIVATE = ("Juan", "Sample St", "juan@example.test", "SAMPLE000", "1,120", "1,344", "1120")
+
+    def add_apple(self, msg_id, html):
+        self.gmail.add(
+            msg_id, query=receipts.APPLE.email_query, attachment=None, body="", html=html
+        )
+
+    def test_both_layouts_go_to_the_account_that_paid_once(self):
+        self.add_user({"gcash": GCASH}, receipt_senders={"apple": True})
+        self.add_apple("a-1", APPLE_LAYOUT_1)
+        self.add_apple("a-2", APPLE_LAYOUT_2)
+
+        self.assertEqual(runner.poll_all()["runs"], 2)
+        self.assertEqual(runner.poll_all()["runs"], 0)  # once per email
+
+        amounts = []
+        for call in self.upload.call_args_list:
+            (sent,), account_id, plan_id, _token = call.args
+            self.assertEqual((account_id, plan_id), (ACCOUNT_ID, PLAN_ID))
+            self.assertEqual((sent["payee_name"], sent["memo"]), ("Apple", None))
+            self.assertEqual((sent["cleared"], str(sent["date"])), ("uncleared", "2026-12-05"))
+            self.assertIsNone(sent["import_id"])
+            amounts.append(sent["amount"])
+        self.assertEqual(sorted(amounts), [-1344000, -1120000])  # one each, for the total
+        for msg_id in ("a-1", "a-2"):
+            run = self.runs()[f"{msg_id}:apple"]
+            self.assertEqual((run["status"], run["wallet_name"]), (runner.OK, "Apple · GCash"))
+            for private in self.PRIVATE:
+                self.assertNotIn(private, str(run))
+
+    def test_a_card_mapped_unmapped_and_set_to_dont_import(self):
+        for payments, status in (
+            ({card_payment("1234"): GCASH}, runner.OK),
+            ({"gcash": GCASH}, runner.NO_WALLET),
+            ({"gcash": GCASH, card_payment("1234"): DONT_IMPORT}, None),
+        ):
+            for name, html in (("1", APPLE_LAYOUT_1), ("2", APPLE_LAYOUT_2)):
+                with self.subTest(f"layout {name}, {status}"):
+                    self.upload.reset_mock()
+                    self.add_user(payments, receipt_senders={"apple": True})
+                    msg_id = f"a-{name}-{status}"
+                    self.add_apple(msg_id, html.replace("Invoice.GCASH", "Visa .... 1234"))
+                    runner.poll_all()
+                    run = self.runs().get(f"{msg_id}:apple")
+                    self.assertEqual(run and run["status"], status)
+                    self.assertEqual(self.upload.called, status == runner.OK)
+
+    def test_an_unknown_payment_adds_nothing_and_keeps_the_name_private(self):
+        self.add_user({"gcash": GCASH}, receipt_senders={"apple": True})
+        self.add_apple("a-1", APPLE_LAYOUT_1.replace("Invoice.GCASH", "Apple Account"))
+        self.add_apple("a-2", APPLE_LAYOUT_2.replace("Invoice.GCASH", "Apple Account"))
+        with self.assertLogs(level="DEBUG") as logs:
+            runner.poll_all()
+        self.upload.assert_not_called()
+        for msg_id in ("a-1", "a-2"):
+            self.assertEqual(self.runs()[f"{msg_id}:apple"]["status"], runner.PARSE_ERROR)
+        for private in self.PRIVATE:
+            self.assertNotIn(private, "\n".join(logs.output) + str(self.runs()))
 
 
 class OrderTest(ReceiptTest):
