@@ -2,6 +2,7 @@
 
 Status: Draft, for approval
 Date: 2026-12-14
+Changes proposed in: [Receipts from Gmail to YNAB](../../../intent/receipts/spec.md) (blank memo, shared payment methods, manual receipt upload)
 
 ## Intent
 
