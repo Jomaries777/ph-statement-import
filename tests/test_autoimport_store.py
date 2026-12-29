@@ -67,9 +67,13 @@ class FakeDocument:
         return FakeSnapshot(self.id, self.db.documents.get(self.path))
 
     def set(self, data, merge=False):
-        data = copy.deepcopy(data)
+        deleted = [name for name, value in data.items() if value is firestore.DELETE_FIELD]
+        data = copy.deepcopy({name: data[name] for name in data if name not in deleted})
         if merge:  # a list of fields: replace just those
-            self.db.documents.setdefault(self.path, {}).update({name: data[name] for name in merge})
+            document = self.db.documents.setdefault(self.path, {})
+            document.update({name: data[name] for name in merge if name not in deleted})
+            for name in deleted:
+                document.pop(name, None)
         else:
             self.db.documents[self.path] = data
 
@@ -215,6 +219,19 @@ class UserTest(StoreTestCase):
         user = store.get_user(SUB)
         self.assertEqual(user["email"], "juan@example.com")
         self.assertEqual(user["mappings"], {"gcash": {"account_id": "acct-1"}})  # no gotyme
+
+    def test_saving_payment_methods_removes_the_old_field_in_one_write(self):
+        self.firestore.documents[f"{store.USERS}/{SUB}"] = {
+            "grab_payments": "gAAAAA-old",
+            "enabled": True,
+        }
+        methods = {"card:1234": {"account_id": "a1", "account_name": "BPI", "enabled": True}}
+        store.save_user(SUB, payment_methods=methods)
+        user = store.get_user(SUB)
+        self.assertNotIn("grab_payments", user)
+        self.assertTrue(user["enabled"])
+        self.assertNotIn("card:1234", user["payment_methods"])  # not plain text
+        self.assertEqual(json.loads(store.decrypt(user["payment_methods"])), methods)
 
     def test_set_last_checked(self):
         when = datetime(2026, 10, 1, 9, 0, tzinfo=UTC)

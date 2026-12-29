@@ -15,7 +15,7 @@ from statement_etl.autoimport import receipts, runner
 from statement_etl.parsers import grab
 from statement_etl.ynab_api import client
 from tests import test_autoimport as base
-from tests.fakes import ACCOUNT_ID, PLAN_ID, ynab_txn
+from tests.fakes import ACCOUNT_ID, PLAN_ID, old_grab_payments, ynab_txn
 
 FIXTURES = Path(__file__).parent / "fixtures" / "grab"
 GCASH_FOOD = (FIXTURES / "food_gcash.txt").read_text()
@@ -47,7 +47,9 @@ class ReceiptTest(base.RunnerTest):
         """A user whose Grab payment methods are mapped as `payments` says (GCash by default)."""
         super().add_user()
         self.store.save_user(
-            base.SUB, grab_payments={"gcash": GCASH} if payments is None else payments
+            base.SUB,
+            payment_methods={"gcash": GCASH} if payments is None else payments,
+            receipt_senders={receipts.SOURCE_KEY: True},
         )
         if fields:
             self.store.save_user(base.SUB, **fields)
@@ -59,6 +61,44 @@ class ReceiptTest(base.RunnerTest):
 
     def run_of(self, msg_id):
         return self.runs()[f"{msg_id}:{receipts.SOURCE_KEY}"]
+
+
+class SettingsTest(ReceiptTest):
+    """payment_methods() and sender_enabled()."""
+
+    def add_old_user(self, payments):
+        """A user whose settings were last saved when Grab was the only sender."""
+        super().add_user()
+        user = self.store.users[base.SUB]
+        del user["payment_methods"], user["receipt_senders"]
+        user.update(old_grab_payments(payments))
+
+    def test_nothing_saved_means_off(self):
+        self.assertEqual(receipts.payment_methods({}), {})
+        self.assertEqual(receipts.payment_methods({"grab_payments": ""}), {})
+        self.assertFalse(receipts.sender_enabled({}, "grab"))
+
+    def test_an_old_grab_setup_still_imports_into_the_same_account(self):
+        self.add_old_user({"gcash": GCASH})
+        self.add_receipt("r-1", GCASH_FOOD)
+        self.assertEqual(runner.poll_all()["runs"], 1)
+        self.assertEqual(self.upload.call_args.args[1], ACCOUNT_ID)
+
+    def test_an_old_grab_setup_turns_on_no_other_sender(self):
+        self.add_old_user({"gcash": GCASH})
+        user = self.store.get_user(base.SUB)
+        self.assertTrue(receipts.sender_enabled(user, "grab"))
+        self.assertFalse(receipts.sender_enabled(user, "2c2p"))
+
+    def test_an_old_setup_with_every_method_off_stays_off(self):
+        self.add_old_user({"gcash": DONT_IMPORT})
+        self.assertFalse(receipts.sender_enabled(self.store.get_user(base.SUB), "grab"))
+
+    def test_grab_off_imports_nothing_though_a_method_is_mapped(self):
+        self.add_user(receipt_senders={"grab": False})
+        self.add_receipt("r-1", GCASH_FOOD)
+        self.assertEqual(runner.poll_all()["runs"], 0)
+        self.upload.assert_not_called()
 
 
 class ImportTest(ReceiptTest):

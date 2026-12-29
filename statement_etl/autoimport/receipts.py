@@ -4,8 +4,9 @@ food order, imported into YNAB as one transaction per receipt.
 
 Unlike a statement, a receipt isn't a PDF with a password. Each one says how it
 was paid (GCash, GrabPay Wallet, or a card's last 4 digits), and the user maps
-each of those to a YNAB account in the auto-import settings. Those settings are
-saved on the user's record as `grab_payments`, read with grab_payments().
+each of those to a YNAB account in the auto-import settings. Every sender's
+receipts share those payment methods (payment_methods()); whose receipts are
+read is saved apart from them (sender_enabled()).
 
 runner.process_user() calls these, in its steps 3 and 4, before the statements:
     find_new_receipts(...)   - search Gmail for "Your Grab E-Receipt" emails since
@@ -58,27 +59,48 @@ EMAIL_QUERY = 'from:no-reply@grab.com subject:"Your Grab E-Receipt"'
 STEP_RECEIPT = "receipt"  # reading the email, shown on the page while it runs
 
 
-def grab_payments(user: dict) -> dict:
-    """Which YNAB account each way of paying a Grab receipt goes to, decrypted.
+def payment_methods(user: dict) -> dict:
+    """Which YNAB account each way of paying a receipt goes to, decrypted.
 
-    {"grab_payments": <encrypted>}
+    {"payment_methods": <encrypted>}
     -> {"gcash": {"account_id": "...", "account_name": "GCash", "enabled": True},
         "card:1234": {"account_id": "...", "account_name": "BPI", "enabled": False}}
 
     The keys are grab.PAYMENT_GCASH, grab.PAYMENT_GRABPAY and grab.card_payment().
-    {} when the user never turned Grab on.
+    A record not saved since Grab was the only sender has them as `grab_payments`.
+    {} when the user never set any.
     """
-    saved = user.get("grab_payments")
+    saved = user.get(store.PAYMENT_METHODS) or user.get(store.OLD_PAYMENT_METHODS)
     return json.loads(store.decrypt(saved)) if saved else {}
+
+
+def sender_enabled(user: dict, sender: str) -> bool:
+    """Has the user turned on receipts from this sender?
+
+    ({"receipt_senders": {"grab": True}}, "grab") -> True
+    ({"grab_payments": <encrypted, GCash on>}, "grab") -> True: a record from
+        when Grab was the only sender, on if any payment method was
+    ({"grab_payments": <encrypted, GCash on>}, "2c2p") -> False: no other
+        sender is ever turned on for them
+    """
+    senders = user.get("receipt_senders")
+    if senders is not None:
+        return senders.get(sender) is True
+    return sender == SOURCE_KEY and _any_method_on(user)
+
+
+def _any_method_on(user: dict) -> bool:
+    """Does at least one payment method go to a YNAB account?"""
+    return any(method.get("enabled") for method in payment_methods(user).values())
 
 
 def find_new_receipts(user: dict, gmail_token: str) -> list[str]:
     """Grab receipt emails that aren't in the run log yet, oldest first.
 
     find_new_receipts(user, "token") -> ["18c2f0a1b2"]
-    [] without searching when no payment method is turned on.
+    [] without searching when Grab is off, or no payment method is turned on.
     """
-    if not any(mapping.get("enabled") for mapping in grab_payments(user).values()):
+    if not (sender_enabled(user, SOURCE_KEY) and _any_method_on(user)):
         return []
     # As find_new_emails(): from a little before the last check
     since = (user.get("last_checked") or datetime.now(UTC)) - runner.SEARCH_OVERLAP
@@ -152,7 +174,7 @@ def _import_receipt(user, msg_id, gmail_token, ynab_token, result, target, progr
     # 3. The account for how it was paid
     label = grab.payment_label(receipt.payment)
     target["wallet_name"] = f"Grab · {label}"
-    mapping = grab_payments(user).get(receipt.payment)
+    mapping = payment_methods(user).get(receipt.payment)
     if mapping is None:
         # Recorded and not tried again, so say what to do about this one
         result["message"] = (
