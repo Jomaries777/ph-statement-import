@@ -12,7 +12,6 @@ Output (a Receipt, one per email):
     total       - pesos paid, e.g. Decimal("225.00")
     payment     - a key: "gcash", "grabpay", "card:1234", or the printed label
                   (e.g. "Cash") when it is none of those
-    details     - memo text, e.g. "Standard | Taxi ride, 2.18 km"
 
 to_transaction() turns a Receipt into a neutral Transaction (transaction.py).
 payment_label() turns a payment key back into words, e.g. "Card ending 1234".
@@ -21,8 +20,11 @@ How it works:
     1. Normalise - unescape HTML entities and collapse whitespace, so
                    text/plain and tag-stripped HTML read the same  (normalise)
     2. Kind      - "Hope you enjoyed your food!" or "your ride!"   (parse_receipt)
-    3. Fields    - booking id, date, total, payment and details    (parse_food,
-                   are cut out of the text between known labels     parse_ride)
+    3. Fields    - booking id, date, total and payment are cut     (parse_food,
+                   out of the text between known labels             parse_ride)
+
+What was bought (the restaurant, the items, the route) isn't read: the YNAB
+memo is left blank, and the email has it.
 
 Grab is not in sources.py, which lists PDF statements; the email import wires
 it up separately.
@@ -60,9 +62,6 @@ CARD_PREFIX = "card:"
 PAYMENT_KEYS = {"GCash": PAYMENT_GCASH, "GrabPay Wallet": PAYMENT_GRABPAY}
 # The other way round, for showing a key in words.
 PAYMENT_LABELS = {PAYMENT_GCASH: "GCash", PAYMENT_GRABPAY: "GrabPay Wallet"}
-
-MEMO_LIMIT = 200  # YNAB's memo limit
-MEMO_ELLIPSIS = "…"
 
 AMOUNT = r"([\d,]+\.\d{2})"
 FOOD_DATE_FORMAT = "%d %b %y"  # "12 Dec 26"
@@ -118,8 +117,7 @@ class Receipt:
     """One Grab e-receipt.
 
     Receipt(kind="ride", booking_id="A-A1RIDE0000001AV", date=date(2026, 12, 6),
-            total=Decimal("225.00"), payment="grabpay",
-            details="Standard | Taxi ride, 2.18 km")
+            total=Decimal("225.00"), payment="grabpay")
     """
 
     kind: str  # "food" or "ride"
@@ -127,7 +125,6 @@ class Receipt:
     date: date
     total: Decimal
     payment: str  # a key from payment_key()
-    details: str  # memo text before the Grab Ref
 
 
 def normalise(text: str) -> str:
@@ -200,40 +197,29 @@ def parse_food(text: str) -> Receipt:
     picked_up = find(r"Pick-up time: (\d{1,2} \w{3} \d{2})(?!\d)", text, "pick-up time").group(1)
     total = find(rf"TOTAL \(INCL\. TAX\) ₱\s*{AMOUNT}", text, "total").group(1)
     payment = find(r"Payment Method: (.+?) Description:", text, "payment method").group(1)
-    place = find(r"Pick up location: (.+?) Drop off location", text, "pick up location").group(1)
-    items = find(r"Description: Amount: (.+?) Subtotal", text, "items").group(1)
-    items = " ".join(re.sub(r"₱\s*[\d,]+\.\d{2}", "", items).split())
     return Receipt(
         kind=KIND_FOOD,
         booking_id=booking_id,
         date=parse_date(picked_up, FOOD_DATE_FORMAT, "pick-up date"),
         total=to_total(total),
         payment=payment_key(payment),
-        details=f"{place}: {items}",
     )
 
 
 def parse_ride(text: str) -> Receipt:
     """A Grab ride receipt, from normalised text.
 
-    "Grab E-Receipt Standard | Taxi Hope you enjoyed ... Your Trip 2.18 km"
-        -> details "Standard | Taxi ride, 2.18 km"
+    Picked up on 06 December 2026 -> date 2026-12-06
     """
     booking_id = find(r"Booking ID: (\S+)", text, "booking ID").group(1)
     picked_up = find(r"Picked up on (\d{1,2} \w+ \d{4})", text, "pick-up date").group(1)
     total = to_total(find(rf"Total Paid ₱\s*{AMOUNT}", text, "total").group(1))
-    ride_type = find(r"Grab E-Receipt (.+?) Hope you enjoyed", text, "ride type").group(1)
-    details = f"{ride_type} ride"
-    distance = re.search(r"Your Trip ([\d.]+) km", text)
-    if distance:
-        details += f", {distance.group(1)} km"
     return Receipt(
         kind=KIND_RIDE,
         booking_id=booking_id,
         date=parse_date(picked_up, RIDE_DATE_FORMAT, "pick-up date"),
         total=total,
         payment=parse_ride_payment(text, total),
-        details=details,
     )
 
 
@@ -278,23 +264,17 @@ def to_transaction(receipt: Receipt) -> Transaction:
 
     Receipt(ride, "A-A1RIDE0000001AV", 2026-12-06, 225.00, ...)
         -> Transaction(source="grab", key="A-A1RIDE0000001AV", payee="Grab",
-                       amount=Decimal("-225.00"),
-                       memo="Standard | Taxi ride, 2.18 km · Grab Ref: A-A1RIDE0000001AV")
+                       amount=Decimal("-225.00"), memo=None)
 
-    The memo is at most 200 characters: a long details is shortened with "…",
-    never the Grab Ref, which finds the row again.
+    The memo stays blank, also after a statement row matches the receipt
+    (intent/receipts/spec.md); the email says what was bought.
     """
-    ref = f" · Grab Ref: {receipt.booking_id}"
-    details = receipt.details
-    if len(details) + len(ref) > MEMO_LIMIT:
-        details = details[: MEMO_LIMIT - len(ref) - len(MEMO_ELLIPSIS)].rstrip() + MEMO_ELLIPSIS
     return Transaction(
         source=SOURCE,
         key=receipt.booking_id,
         date=receipt.date,
         payee=PAYEES[receipt.kind],
         amount=-receipt.total,
-        memo=details + ref,
     )
 
 

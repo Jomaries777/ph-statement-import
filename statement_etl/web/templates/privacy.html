@@ -50,11 +50,17 @@
     <li><strong>What emails are read:</strong> Auto-import asks for read-only Gmail access
       (<code>gmail.readonly</code>) and searches only for emails matching each enabled source's
       statement search (for example, GCash Transaction History emails, or GoTyme Bank Statement of
-      Account emails, with a PDF attachment). Other emails are never opened. Each matching PDF
-      attachment is read in memory only, parsed, imported to YNAB unapproved, and discarded.
+      Account emails, with a PDF attachment). If you turn on Grab receipts, it also searches for
+      emails titled "Your Grab E-Receipt" from <code>no-reply@grab.com</code>. Other emails are
+      never opened. Each matching PDF
+      attachment, or receipt text, is read in memory only, parsed, imported to YNAB unapproved, and
+      discarded.
       No email body, PDF or statement transaction is
-      stored — only a run-log entry (message ID, timestamps, source, YNAB account ID, status, and
-      created / skipped counts) so an email is never imported twice.</li>
+      stored — only a run-log entry (message ID, timestamps, source, YNAB account ID and name, status,
+      created / skipped counts, and a short result message) so an email is never imported twice.
+      For a Grab receipt, the entry also has how it was paid (for a card, its last 4 digits) and
+      the IDs of the YNAB transaction and plan it went to — never the amount, the booking number,
+      or what you bought.</li>
     <li><strong>Inbox notifications:</strong> So a statement is imported within seconds, Google
       notifies the app (through Google Cloud Pub/Sub) whenever your inbox changes. A notification
       holds only your email address and a change number, never an email's content; the app then
@@ -68,7 +74,8 @@
       token, and the PDF password inputs you enter once: for GCash, your last name and the last
       4 digits of your mobile number (with more than one GCash account, also the first 7 digits
       of each number); for GoTyme, your date of birth (and for each GoalSave account, the last 5
-      digits of its GoalSave No.). They are kept
+      digits of its GoalSave No.), and which YNAB account each way of paying for Grab goes to (for
+      a card, with its last 4 digits). They are kept
       until you turn auto-import off.</li>
     <li><strong>Turn off and delete:</strong> Clicking <strong>Turn off and delete my data</strong>
       on <code>/auto-import</code> deletes your Firestore record and all of its run-log entries at

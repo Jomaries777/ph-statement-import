@@ -29,31 +29,25 @@ class ParseReceiptTests(unittest.TestCase):
             (r.kind, r.booking_id, r.date, r.total, r.payment),
             ("food", "A-A1FOOD0000001AV", date(2026, 12, 12), Decimal("750.00"), "gcash"),
         )
-        self.assertEqual(
-            r.details,
-            "Sample Wings & Steaks - Sample Mall: "
-            "1x ½ kg Garlic Parmesan (12 pcs / 1 Dozen) Bleu Cheese",
-        )
 
     def test_ride_paid_with_grabpay(self):
         r = grab.parse_receipt(RIDE_GRABPAY)
         self.assertEqual(
-            (r.kind, r.booking_id, r.date, r.total, r.payment, r.details),
+            (r.kind, r.booking_id, r.date, r.total, r.payment),
             (
                 "ride",
                 "A-A1RIDE0000001AV",
                 date(2026, 12, 6),
                 Decimal("225.00"),
                 "grabpay",
-                "Standard | Taxi ride, 2.18 km",
             ),
         )
 
     def test_ride_paid_by_card(self):
         r = grab.parse_receipt(RIDE_CARD)
         self.assertEqual(
-            (r.payment, r.total, r.details),
-            ("card:1234", Decimal("363.00"), "Standard ride, 8.75 km"),
+            (r.payment, r.total),
+            ("card:1234", Decimal("363.00")),
         )
 
     def test_unescapes_html_entities(self):
@@ -172,13 +166,12 @@ class ToTransactionTests(unittest.TestCase):
     def test_to_transaction(self):
         t = grab.to_transaction(grab.parse_receipt(RIDE_GRABPAY))
         self.assertEqual(
-            (t.source, t.key, t.payee, t.amount, t.memo),
+            (t.source, t.key, t.payee, t.amount),
             (
                 "grab",
                 "A-A1RIDE0000001AV",
                 "Grab",
                 Decimal("-225.00"),
-                "Standard | Taxi ride, 2.18 km · Grab Ref: A-A1RIDE0000001AV",
             ),
         )
 
@@ -186,13 +179,11 @@ class ToTransactionTests(unittest.TestCase):
         t = grab.to_transaction(grab.parse_receipt(FOOD))
         self.assertEqual((t.payee, t.date), ("GrabFood", date(2026, 12, 12)))
 
-    def test_long_memo_keeps_the_ref(self):
-        items = "x" * 300
-        text = FOOD.replace("Bleu Cheese", items)
-        t = grab.to_transaction(grab.parse_receipt(text))
-        self.assertLessEqual(len(t.memo), 200)
-        self.assertTrue(t.memo.endswith(" · Grab Ref: A-A1FOOD0000001AV"))
-        self.assertIn("… · ", t.memo)
+    def test_the_memo_is_blank(self):
+        for text in (FOOD, RIDE_GRABPAY, RIDE_CARD):
+            t = grab.to_transaction(grab.parse_receipt(text))
+            with self.subTest(t.key):
+                self.assertIsNone(t.memo)
 
 
 if __name__ == "__main__":

@@ -20,6 +20,7 @@ from tests.fakes import ACCOUNT_ID, PLAN_ID, fake_client, response, ynab_account
 STARTING_TXN = ynab_txn(
     id="start-1", payee_name="Starting Balance", category_name="Inflow: Ready to Assign", amount=0
 )
+WAITING = {"count": 1, "total": Decimal("-363.00")}
 OTHER_TXN = ynab_txn(id="other-1", payee_name="Test Shop", category_name="Groceries", amount=-1000)
 
 
@@ -117,7 +118,8 @@ class BalanceAsOfTest(MockedYnabTest):
             "id": "receipt",
             "amount": -363000,
             "var_date": date(2026, 11, 20),
-            "memo": "Standard ride, 8.75 km · Grab Ref: A-A1RIDE0000002AV",
+            "payee_name": "Grab",
+            "memo": None,
             "cleared": "uncleared",
         }
         return ynab_txn(**{**defaults, **fields})
@@ -145,10 +147,39 @@ class BalanceAsOfTest(MockedYnabTest):
                     Decimal("1250.00"),
                 )
 
-    def test_uncleared_hand_entry_counts(self):
+    def test_uncleared_hand_entry_is_left_out(self):
+        # it looks the same as a receipt (intent/receipts/spec.md, concern 2)
         self.in_ynab.append(self.receipt(memo="Lunch with friends"))
         self.assertEqual(
+            balance.balance_as_of(PLAN_ID, ACCOUNT_ID, date(2026, 11, 30)), Decimal("1613.00")
+        )
+
+    def test_uncleared_receipt_with_an_older_memo_is_left_out(self):
+        self.in_ynab.append(self.receipt(memo="Taxi ride · Grab Ref: A-A1RIDE0000002AV"))
+        self.assertEqual(
+            balance.balance_as_of(PLAN_ID, ACCOUNT_ID, date(2026, 11, 30)), Decimal("1613.00")
+        )
+
+    def test_uncleared_side_of_a_transfer_counts(self):
+        self.in_ynab.append(self.receipt(transfer_account_id="acc-other"))
+        self.assertEqual(
             balance.balance_as_of(PLAN_ID, ACCOUNT_ID, date(2026, 11, 30)), Decimal("1250.00")
+        )
+
+    def test_says_what_was_left_out_as_waiting(self):
+        # not the entries dated after the statement, waiting or not
+        self.in_ynab += [
+            self.receipt(),
+            self.receipt(id="second", amount=-117000),
+            self.receipt(id="later", var_date=date(2026, 12, 5)),
+        ]
+        _, waiting = balance.read_balance_as_of(PLAN_ID, ACCOUNT_ID, date(2026, 11, 30))
+        self.assertEqual(waiting, {"count": 2, "total": Decimal("-480.00")})
+
+    def test_nothing_waiting(self):
+        self.assertEqual(
+            balance.read_balance_as_of(PLAN_ID, ACCOUNT_ID, date(2026, 11, 30)),
+            (Decimal("1250.00"), None),
         )
 
     def test_uncleared_receipt_dated_after_is_left_out_once(self):
@@ -191,7 +222,21 @@ class FindNewAccountTest(MockedYnabTest):
         self.account_history([STARTING_TXN, *receipts])
         self.assertIs(self.find(), STARTING_TXN)
 
-    def test_account_with_a_hand_entry_is_not_new(self):
+    def test_account_with_only_waiting_entries_is_still_new(self):
+        waiting = ynab_txn(id="r1", payee_name="GrabFood", cleared="uncleared")
+        self.account_history([STARTING_TXN, waiting])
+        self.assertIs(self.find(), STARTING_TXN)
+
+    def test_uncleared_starting_balance_is_found(self):
+        starting = ynab_txn(
+            payee_name="Starting Balance",
+            category_name="Inflow: Ready to Assign",
+            cleared="uncleared",
+        )
+        self.account_history([starting])
+        self.assertIs(self.find(), starting)
+
+    def test_account_with_a_cleared_hand_entry_is_not_new(self):
         hand_entry = ynab_txn(id="hand-1", memo="Lunch with friends")
         self.account_history([STARTING_TXN, hand_entry])
         self.assertIsNone(self.find())
@@ -230,6 +275,7 @@ class CompareBalanceTest(unittest.TestCase):
                 "new_account": None,
                 "already_in_ynab": 0,
                 "to_upload": None,
+                "waiting": None,
             },
         )
 
@@ -256,7 +302,9 @@ class CheckStartingBalanceTest(unittest.TestCase):
     def check(self, starting_txn, as_of=None):
         with (
             mock.patch.object(balance, "get_account_balance", return_value=Decimal("100")) as get,
-            mock.patch.object(balance, "balance_as_of", return_value=Decimal("80")) as as_of_fn,
+            mock.patch.object(
+                balance, "read_balance_as_of", return_value=(Decimal("80"), WAITING)
+            ) as as_of_fn,
             mock.patch.object(
                 balance, "find_new_account_starting_balance", return_value=starting_txn
             ) as find,
@@ -284,6 +332,7 @@ class CheckStartingBalanceTest(unittest.TestCase):
         check = self.check(None, as_of=date(2026, 10, 31))
         self.assertEqual(check["ynab_before"], Decimal("80"))
         self.assertEqual(check["ynab_after"], Decimal("829.50"))
+        self.assertEqual(check["waiting"], WAITING)
 
     def test_existing_account(self):
         check = self.check(None)
@@ -298,7 +347,7 @@ class CheckStartingBalanceTest(unittest.TestCase):
         # statement: starts at 500, 1 of its 2 rows (-250.50 and 1,000.00) is already
         # in YNAB; the YNAB balance as of the day before it starts is 500.00
         with (
-            mock.patch.object(balance, "balance_as_of", return_value=Decimal("500")),
+            mock.patch.object(balance, "read_balance_as_of", return_value=(Decimal("500"), None)),
             mock.patch.object(balance, "find_new_account_starting_balance", return_value=None),
         ):
             check = balance.check_starting_balance(
@@ -401,6 +450,31 @@ class MessagesTest(unittest.TestCase):
                     "YNAB balance AFTER upload: 1,000.00",
                 ]
             ),
+        )
+
+    def test_entries_not_counted(self):
+        waiting = {"count": 2, "total": Decimal("-480")}
+        line = (
+            "2 uncleared entries (-480.00 in total) aren't counted:"
+            " no statement has confirmed them yet."
+        )
+        match = {**self.starting("500", "500", "900"), "waiting": waiting}
+        self.assertEqual(
+            balance.balance_check_message(match), f"Starting balance matches YNAB: 500.00\n{line}"
+        )
+        mismatch = {**self.starting("500", "400", "800"), "waiting": waiting}
+        self.assertEqual(
+            balance.balance_check_message(mismatch).split("\n")[:3],
+            [
+                "Starting balance does not match YNAB. You can still import.",
+                line,
+                "Statement starting balance: 500.00",
+            ],
+        )
+        one = {"waiting": {"count": 1, "total": Decimal("-363")}}
+        self.assertEqual(
+            balance.waiting_message(one),
+            "1 uncleared entry (-363.00) isn't counted: no statement has confirmed it yet.",
         )
 
     def test_starting_mismatch(self):

@@ -18,7 +18,8 @@ runner.process_user() calls these, in its steps 3 and 4, before the statements:
                                 matches the statement's row onto it later, then
                                 let Gemini pick its category if the user turned
                                 that on (runner.categorize_created)
-                             5. record the run, with its status
+                             5. record the run, with its status and the YNAB
+                                transaction it made
 
 What happens when something fails, the same as for a statement email:
     - A receipt that can't be read (PARSE_ERROR) or whose payment method isn't
@@ -179,5 +180,7 @@ def _import_receipt(user, msg_id, gmail_token, ynab_token, result, target, progr
         return runner.YNAB_ERROR
     created = uploaded.transactions or []
     result["created"] = len(created)
+    if created:  # which YNAB transaction this email became
+        result.update(ynab_transaction_id=str(created[0].id), plan_id=user["plan_id"])
     runner.categorize_created(user, created, ynab_token, result, progress)
     return runner.OK

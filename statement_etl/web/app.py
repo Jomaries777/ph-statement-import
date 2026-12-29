@@ -100,7 +100,7 @@ SECURITY_HEADERS = {
 }
 
 # The privacy and terms pages: change the date with every change to them
-LEGAL_LAST_UPDATED = "1 November 2026"
+LEGAL_LAST_UPDATED = "29 December 2026"
 CONTACT_EMAIL = "froze.settle-1p@icloud.com"
 
 # The app's own log lines, INFO and up, go to stderr, which Cloud Run keeps;

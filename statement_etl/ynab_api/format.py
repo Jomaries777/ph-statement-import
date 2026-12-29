@@ -104,13 +104,13 @@ def to_ynab_receipt(t: Transaction, cleared: bool) -> dict:
 
     Transaction(source="grab", key="A-A1RIDE0000001AV", date=date(2026, 12, 6),
                 payee="Grab", amount=Decimal("-225.00"),
-                memo="Standard | Taxi ride, 2.18 km · Grab Ref: A-A1RIDE0000001AV"),
+                memo=None),
     cleared=False
     -> {"date": "2026-12-06",
         "payee_name": "Grab",
         "import_id": None,
         "amount": -225000,
-        "memo": "Standard | Taxi ride, 2.18 km · Grab Ref: A-A1RIDE0000001AV",
+        "memo": None,
         "flag_color": None,
         "cleared": "uncleared"}
     """
@@ -126,13 +126,38 @@ def to_ynab_receipt(t: Transaction, cleared: bool) -> dict:
     return receipt
 
 
-# How a receipt's memo ends (see parsers/grab.py): the booking ID, with no
-# import_id to tell the receipt apart from an entry made by hand
+def waits_for_statement(transaction) -> bool:
+    """Is this YNAB transaction (as the SDK returns it) an entry no statement has confirmed yet?
+
+    True for a receipt sent uncleared, and for an uncleared entry made by
+    hand: receipts have no memo, so the two look the same. In YNAB both mean
+    "the bank hasn't shown this yet". When a statement row matches one, YNAB
+    clears it.
+
+    uncleared, no import_id                          -> True
+    cleared, imported, or matched with a row         -> False
+    the other side of a transfer, even uncleared     -> False: YNAB adds it with
+                    no import_id, and the wallet's own statement row is linked
+                    to it (ynab_api/transfers.py), so it has to count
+    """
+    return (
+        transaction.cleared == "uncleared"
+        and transaction.import_id is None
+        and transaction.matched_transaction_id is None
+        and transaction.transfer_account_id is None
+    )
+
+
+# How the memo of a receipt sent before memos were left blank ends: the booking
+# ID, with no import_id to tell the receipt apart from an entry made by hand
 RECEIPT_REF_RE = re.compile(r"Grab Ref: A-[A-Z0-9]+$")
 
 
 def is_receipt(transaction) -> bool:
-    """Is this YNAB transaction (as the SDK returns it) a receipt sent by ph-statement-import?
+    """Is this YNAB transaction (as the SDK returns it) a receipt this app sent with a memo?
+
+    Only receipts sent before memos were left blank have one; the newer ones
+    are found by waits_for_statement().
 
     Receipts have no import_id and a memo ending "Grab Ref: A-<booking ID>":
     "Taxi ride · Grab Ref: A-A1RIDE0000001AV" -> True; an entry made by hand,

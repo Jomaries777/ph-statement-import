@@ -18,10 +18,10 @@ Two pull requests. Step 1 starts only when step 0's result is recorded in the sp
 |---|---|
 | `statement_etl/parsers/grab.py` | `to_transaction()` sets no memo. Remove `details`, the code that reads items and places for it, and `MEMO_LIMIT`. |
 | `statement_etl/ynab_api/format.py` | New `waits_for_statement(transaction)`: uncleared, no `import_id`, no `matched_transaction_id`, no `transfer_account_id`. `is_receipt()` stays for receipts that still have the old memo. |
-| `statement_etl/ynab_api/balance.py` | `balance_as_of()` leaves out what `waits_for_statement()` says, and also returns how many entries it left out and their total. `_only_starting_balance()` ignores those and old receipts. `balance_check_message()` adds the "aren't counted" line. |
-| `statement_etl/ynab_api/client.py`, `statement_etl/pipeline.py` | Use the new return value of `balance_as_of()` |
+| `statement_etl/ynab_api/balance.py` | New `read_balance_as_of()` leaves out what `waits_for_statement()` says, and also returns how many entries it left out and their total. `balance_as_of()` returns only its balance, so its other callers don't change. `_only_starting_balance()` ignores those and old receipts. `balance_check_message()` adds the "aren't counted" line. |
+| `statement_etl/ynab_api/client.py` | `check_ending_balance()` uses `read_balance_as_of()` |
 | `statement_etl/web/static/app.js` | Only if the new line doesn't show as it is: `showBalanceCheck()` already prints extra message lines |
-| `statement_etl/autoimport/runner.py` | Add the "aren't counted" sentence to a statement run's message |
+| `statement_etl/autoimport/runner.py` | Add how many entries weren't counted to a statement run's message. Not their total: the message is stored, and the spec keeps amounts out of the run log. |
 | `statement_etl/autoimport/receipts.py` | Save `ynab_transaction_id` and `plan_id` with the run |
 | `statement_etl/web/templates/privacy.html` | Say that Grab receipt emails are read, what a run keeps, and that payment methods are stored encrypted |
 | `docs/getting-started.md`, `docs/architecture.md` | Blank memo, and the new balance rule |
@@ -38,7 +38,7 @@ Two pull requests. Step 1 starts only when step 0's result is recorded in the sp
 **Step 1**
 
 1. Tests first for `waits_for_statement()`, then the function.
-2. `balance_as_of()` and its three callers, then the message line.
+2. `read_balance_as_of()` and the two balance checks, then the message line.
 3. New-account detection.
 4. Blank memo in the Grab parser. This comes after 1 to 3, so no commit has blank memos with the old balance rule.
 5. Save the YNAB IDs with the run.
@@ -49,7 +49,7 @@ Two pull requests. Step 1 starts only when step 0's result is recorded in the sp
 - **YNAB doesn't match a blank-memo receipt.** Step 0 finds out before any app code changes.
 - **A new account's Starting Balance.** An account whose only other entries are uncleared ones typed by hand now counts as new, so its Starting Balance is set to the statement's. Today, any hand entry prevents that. It follows from the approved rule, because those entries look the same as receipts. The manual page still says so before the upload; auto-import does it without asking.
 - **Transfers.** If the other side of a transfer were left out, statements between the user's own wallets would show false mismatches. It has its own test.
-- **Uncleared entries older than a year** count again, as receipts do today (`UNCLEARED_RECEIPTS_LOOKBACK`).
+- **Uncleared entries older than a year** count again, as receipts do today (`WAITING_LOOKBACK`).
 - **Gemini categorizing** no longer sees the restaurant or ride details for a receipt, only the payee, amount and account.
 - **Receipts already in YNAB** keep their memos and must behave as before.
 

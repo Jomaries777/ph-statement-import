@@ -133,14 +133,15 @@ def check_ending_balance(
     A mismatch is only reported, never fixed: how to adjust it in YNAB is up to
     the user. Returns the same shape as ynab_api.balance.compare_balance():
     {"kind": "ending", "statement", "ynab_before", "ynab_after", "difference",
-    "matches", "new_account"}, so ynab_api.balance.balance_check_message() can
+    "matches", "new_account", "waiting"}, so ynab_api.balance.balance_check_message() can
     describe it.
 
     Reads the whole balance here rather than via
     ynab_api.balance.get_account_balance(), because ynab_api.balance imports
-    this module (ynab_client); for the same reason balance_as_of() is imported
+    this module (ynab_client); for the same reason read_balance_as_of() is imported
     only when needed.
     """
+    waiting = None
     if as_of is None:
         with ynab_client(access_token) as api_client:
             account = (
@@ -148,9 +149,9 @@ def check_ending_balance(
             )
         ynab_after = Decimal(account.balance) / 1000  # milliunits -> currency units
     else:
-        from statement_etl.ynab_api.balance import balance_as_of
+        from statement_etl.ynab_api.balance import read_balance_as_of
 
-        ynab_after = balance_as_of(plan_id, account_id, as_of, access_token)
+        ynab_after, waiting = read_balance_as_of(plan_id, account_id, as_of, access_token)
     difference = ynab_after - ending_balance
     return {
         "kind": "ending",
@@ -160,4 +161,5 @@ def check_ending_balance(
         "difference": difference,
         "matches": difference == 0,
         "new_account": None,
+        "waiting": waiting,
     }
