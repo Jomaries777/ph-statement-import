@@ -1,0 +1,68 @@
+"""Tests for autoimport/email_lines.py. The email is made up, shaped like a Grab receipt."""
+
+import base64
+import unittest
+
+from statement_etl.autoimport.email_lines import email_lines
+
+RECEIPT_HTML = """
+<html><head><title>Not shown</title><style>td { color: red }</style></head>
+<body><!--[if mso]><p>Not shown</p><![endif]-->
+<table><tr><td>
+  <div>Hope you enjoyed your ride!</div>
+  <table><tr><td>Total Paid</td><td><div>₱225.00</div></td></tr></table>
+  <table>
+    <tr><td> Fare </td><td><div> 218.00 </div></td></tr>
+    <tr><td>Ride Cover
+      <div>To remove it, <a href="https://example.test">opt out here</a>.</div></td>
+      <td>7.00</td></tr>
+  </table>
+  <a href="https://example.test"><div>An ad<p>Learn more</p></div></a>
+  <img src="https://example.test/track.png"><div>⋮</div>
+  <div>Food &amp; Co<br>&lt;b&gt;Sample St&lt;/b&gt;</div>
+</td></tr></table></body></html>
+"""
+
+
+def message(text, mime="text/html"):
+    data = base64.urlsafe_b64encode(text.encode()).decode()
+    return {"payload": {"mimeType": mime, "body": {"data": data}}}
+
+
+def shown(*args):
+    return [(line["text"], line["amount"]) for line in email_lines(message(*args))]
+
+
+class EmailLinesTest(unittest.TestCase):
+    def test_receipt(self):
+        self.assertEqual(
+            shown(RECEIPT_HTML),
+            [
+                ("Hope you enjoyed your ride!", ""),
+                ("Total Paid", "₱225.00"),
+                ("Fare", "218.00"),
+                ("Ride Cover", "7.00"),
+                ("To remove it, opt out here.", ""),
+                ("Food & Co", ""),
+                ("<b>Sample St</b>", ""),  # text that looks like HTML: the page escapes it
+            ],
+        )
+
+    def test_a_link_that_never_ends_hides_nothing(self):
+        self.assertEqual(
+            shown("<p>Total</p><a href='x'><p>Booking</p><p>Sample St</p>"),
+            [("Total", ""), ("Booking", ""), ("Sample St", "")],
+        )
+
+    def test_an_amount_without_a_label_keeps_its_own_line(self):
+        self.assertEqual(shown("<p>Total</p><p>225.00</p>"), [("Total", ""), ("225.00", "")])
+
+    def test_plain_text_and_empty_messages(self):
+        self.assertEqual(
+            shown("Total  225.00\n\n Paid\n", "text/plain"), [("Total 225.00", ""), ("Paid", "")]
+        )
+        self.assertEqual(email_lines({}), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

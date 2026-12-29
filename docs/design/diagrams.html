@@ -168,6 +168,8 @@ flowchart LR
   app --> ai["web/auto_import.py<br/>/auto-import, /google/*,<br/>/tasks/poll-gmail"]
   app --> se["web/settings.py<br/>/settings"]
   se --> ai
+  app --> re["web/receipts.py<br/>/receipts"]
+  re --> ai
   up --> st["web/state.py<br/>STORE, idle expiry"]
   up --> auth
   auth --> st

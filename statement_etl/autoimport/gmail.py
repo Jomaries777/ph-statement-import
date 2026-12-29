@@ -322,21 +322,29 @@ def _iter_parts(part: dict) -> Iterator[dict]:
             yield from _iter_parts(child)
 
 
+def text_parts(message: dict) -> dict[str, list[str]]:
+    """The decoded text of a message from get_message(), by kind.
+
+    {"payload": {"mimeType": "text/plain", "body": {"data": "SGk="}}}
+    -> {"text/plain": ["Hi"], "text/html": []}
+    """
+    texts: dict[str, list[str]] = {"text/plain": [], "text/html": []}
+    payload = message.get("payload")
+    for part in _iter_parts(payload) if isinstance(payload, dict) else ():
+        body = part.get("body")
+        data = body.get("data") if isinstance(body, dict) else None
+        if part.get("mimeType") in texts and isinstance(data, str) and data:
+            texts[part["mimeType"]].append(_b64url_decode(data).decode("utf-8", "replace"))
+    return texts
+
+
 def message_text(message: dict) -> str:
     """The text of a message from get_message(): its text/plain parts, or, if it
     has none, its text/html parts with the tags taken out.
 
     message_text({"payload": {"mimeType": "text/plain", "body": {"data": "SGk="}}}) -> "Hi"
     """
-    payload = message.get("payload")
-    if not isinstance(payload, dict):
-        return ""
-    texts: dict[str, list[str]] = {"text/plain": [], "text/html": []}
-    for part in _iter_parts(payload):
-        body = part.get("body")
-        data = body.get("data") if isinstance(body, dict) else None
-        if part.get("mimeType") in texts and isinstance(data, str) and data:
-            texts[part["mimeType"]].append(_b64url_decode(data).decode("utf-8", "replace"))
+    texts = text_parts(message)
     if texts["text/plain"]:
         return "\n".join(texts["text/plain"])
     html = "\n".join(texts["text/html"])

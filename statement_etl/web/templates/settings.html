@@ -49,6 +49,7 @@
   <div id="page-msg" class="msg ok{% if not saved %} hidden{% endif %}">
     {%- if saved %}✓ Saved.
     {%- if not wallets_on %} To import statements too, <a href="/auto-import">choose your wallets on Auto-import</a>.{% endif %}
+    {%- if not grab_on %} To import Grab receipts too, <a href="/receipts">turn on Grab in Receipts</a>.{% endif %}
     {%- endif %}</div>
 
   <div id="settings-form">
@@ -130,7 +131,7 @@
       <template id="card-template">
         {{ card_row({"last4": "", "account_id": "", "account_name": ""}) }}
       </template>
-      <p class="small-note muted">With every one on "Don't import", Grab receipts aren't read.</p>
+      <p class="small-note muted">Turn Grab receipts on or off in <a href="/receipts">Receipts</a>.</p>
     </section>
 
     {%- if categorize_available %}

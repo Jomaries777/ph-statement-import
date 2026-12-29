@@ -59,6 +59,14 @@ EMAIL_QUERY = 'from:no-reply@grab.com subject:"Your Grab E-Receipt"'
 STEP_RECEIPT = "receipt"  # reading the email, shown on the page while it runs
 
 
+def is_receipt_run(run: dict) -> bool:
+    """Is this run (or the email a running import is on) a receipt, not a statement?
+
+    {"source": "grab"} -> True; {"source": "gcash"} -> False
+    """
+    return run.get("source") == SOURCE_KEY
+
+
 def payment_methods(user: dict) -> dict:
     """Which YNAB account each way of paying a receipt goes to, decrypted.
 
@@ -86,15 +94,15 @@ def sender_enabled(user: dict, sender: str) -> bool:
     senders = user.get("receipt_senders")
     if senders is not None:
         return senders.get(sender) is True
-    return sender == SOURCE_KEY and _any_method_on(user)
+    return sender == SOURCE_KEY and any_method_on(user)
 
 
 def receipts_on(user: dict) -> bool:
     """Are any receipts read? A sender is on, and a payment method goes to an account."""
-    return sender_enabled(user, SOURCE_KEY) and _any_method_on(user)
+    return sender_enabled(user, SOURCE_KEY) and any_method_on(user)
 
 
-def _any_method_on(user: dict) -> bool:
+def any_method_on(user: dict) -> bool:
     """Does at least one payment method go to a YNAB account?"""
     return any(method.get("enabled") for method in payment_methods(user).values())
 

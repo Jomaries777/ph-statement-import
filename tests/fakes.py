@@ -244,9 +244,14 @@ class FakeStore:
         record = {**result, "source": source_key, "ran_at": datetime.now(UTC)}
         self.runs.setdefault(sub, {})[f"{msg_id}:{source_key}"] = record
 
-    def list_runs(self, sub, limit=20, after=None):
-        runs = [r for r in self.runs.get(sub, {}).values() if after is None or r["ran_at"] > after]
+    def list_runs(self, sub, limit=20, after=None, wanted=None):
+        runs = [
+            {**run, "msg_id": key.partition(":")[0]}
+            for key, run in self.runs.get(sub, {}).items()
+            if after is None or run["ran_at"] > after
+        ]
         runs.sort(key=lambda run: run["ran_at"], reverse=True)
+        runs = [r for r in runs[: store.MAX_RUNS_READ] if wanted is None or wanted(r)]
         return copy.deepcopy(runs[:limit])
 
     def set_progress(self, sub, progress):

@@ -187,14 +187,10 @@ GOOGLE_ERRORS = {
 RUN_STEPS = (
     (runner.STEP_DOWNLOAD, "Downloading the PDF", "PDF downloaded"),
     (pipeline.STEP_READ, "Reading the statement", "Statement read"),
-    (receipts.STEP_RECEIPT, "Reading the receipt", "Receipt read"),
     (pipeline.STEP_UPLOAD, "Uploading to YNAB", "Uploaded to YNAB"),
     (pipeline.STEP_END_BALANCE, "Checking the balance", "Balance checked"),
     (pipeline.STEP_CATEGORIZE, "Categorizing with Gemini", "Categorized"),
 )
-
-# A Grab receipt has no PDF to download or balance to check
-RECEIPT_STEPS = (receipts.STEP_RECEIPT, pipeline.STEP_UPLOAD, pipeline.STEP_CATEGORIZE)
 
 # Progress not updated for this long belongs to a run that stopped part-way
 # (e.g. Cloud Run restarted). Every step updates it, and a run ends within 60 s.
@@ -384,7 +380,7 @@ def _saved_inputs(user: dict | None, wallet_id: str) -> dict:
         return {}
 
 
-def _format_time(when: datetime | None, fmt: str = "%b %d, %I:%M %p") -> str:
+def format_time(when: datetime | None, fmt: str = "%b %d, %I:%M %p") -> str:
     """Format a UTC datetime in Philippine time (`Oct 30, 09:02 AM`), or '—'."""
     if not isinstance(when, datetime):
         return "—"
@@ -439,7 +435,7 @@ def format_run(run: dict, mappings: dict) -> dict:
 
     seconds = run.get("duration_seconds")
     return {
-        "received": _format_time(run.get("received_at") or run.get("ran_at")),
+        "received": format_time(run.get("received_at") or run.get("ran_at")),
         "wallet": wallet_name,
         "account": account_name,
         "badge_kind": badge_kind,
@@ -494,25 +490,27 @@ def format_progress(progress: dict | None, now: datetime | None = None) -> dict 
         "rows": [{"state": "running", "steps": [{"label": "PDF downloaded",
                   "state": "done"}, ...], ...}, {"state": "waiting", ...}], ...}
 
-    Emails already done aren't listed: they're in the run log. None if no
-    import is running.
+    Emails already done aren't listed: they're in the run log. Receipts aren't
+    either: they have their own page. None if no statement is being imported.
     """
     if not progress or progress.get("index", -1) < 0:
         return None
     now = now or datetime.now(UTC)
-    index, emails = progress["index"], progress["emails"]
+    emails = [email for email in progress["emails"] if not receipts.is_receipt_run(email)]
+    # Receipts are imported before the statements, so the statements may all wait
+    on_receipt = receipts.is_receipt_run(progress["emails"][progress["index"]])
+    index = sum(not receipts.is_receipt_run(e) for e in progress["emails"][: progress["index"]])
     updated_at = progress.get("updated_at") or progress.get("started_at")
     running = isinstance(updated_at, datetime) and now - updated_at < STALE_PROGRESS
+    if not emails or (on_receipt and not running):
+        return None
 
     # The current email's steps: done, the one running now, still to do.
-    # A statement reads a PDF, a Grab receipt an email. Gemini's only for a
-    # user who turned it on.
-    is_receipt = emails[index].get("source") == receipts.SOURCE_KEY
+    # Gemini's only for a user who turned it on.
     run_steps = [
         step
         for step in RUN_STEPS
-        if (step[0] in RECEIPT_STEPS if is_receipt else step[0] != receipts.STEP_RECEIPT)
-        and (step[0] != pipeline.STEP_CATEGORIZE or progress.get("categorize"))
+        if step[0] != pipeline.STEP_CATEGORIZE or progress.get("categorize")
     ]
     position = next((n for n, step in enumerate(run_steps) if step[0] == progress["step"]), 0)
     steps = []
@@ -526,7 +524,7 @@ def format_progress(progress: dict | None, now: datetime | None = None) -> dict 
     for n, email in enumerate(emails[index:], start=index):
         source_key = email.get("source", "")
         row = {
-            "received": _format_time(email.get("received_at")),
+            "received": format_time(email.get("received_at")),
             "wallet": email.get("wallet_name")
             or (SOURCES[source_key].name if source_key in SOURCES else source_key),
             "account": email.get("account_name") or "—",
@@ -534,7 +532,7 @@ def format_progress(progress: dict | None, now: datetime | None = None) -> dict 
             "steps": [],
             "note": "Next in line",
         }
-        if n == index:
+        if n == index and not on_receipt:
             started_at = progress.get("started_at")
             seconds = int((now - started_at).total_seconds()) if started_at else 0
             row.update(state="running", steps=steps, note=f"started {seconds}s ago")
@@ -546,7 +544,7 @@ def format_progress(progress: dict | None, now: datetime | None = None) -> dict 
 
     return {
         "running": running,
-        "summary": f"Importing {index + 1} of {len(emails)} new emails" if running else "",
+        "summary": f"Importing {index + 1} of {len(emails)} new statements" if running else "",
         "rows": rows,
         "done_steps": position,
         "total_steps": len(run_steps),
@@ -554,12 +552,18 @@ def format_progress(progress: dict | None, now: datetime | None = None) -> dict 
 
 
 def _recent_imports(user: dict | None) -> dict:
-    """What the Recent imports card shows (templates/auto_import_runs.html)."""
+    """What the Recent imports card shows (templates/auto_import_runs.html):
+    statements only. Receipts are listed on /receipts (web/receipts.py)."""
     if not user:
         return {"runs": [], "runs_cleared": False, "progress": None}
     mappings = user.get("mappings") or {}
     runs_cleared_at = user.get("runs_cleared_at")
-    runs = store.list_runs(user["sub"], limit=20, after=runs_cleared_at)
+    runs = store.list_runs(
+        user["sub"],
+        limit=20,
+        after=runs_cleared_at,
+        wanted=lambda run: not receipts.is_receipt_run(run),
+    )
     return {
         "runs": [row for r in runs for row in format_runs(r, mappings)],
         "runs_cleared": bool(runs_cleared_at),
@@ -577,6 +581,16 @@ def signed_in_user() -> dict | None:
         session.pop("google_sub", None)
         return None
     return user
+
+
+def is_set_up(user: dict) -> bool:
+    """Has the user done Settings: Gmail, YNAB and the plan?"""
+    return all(user.get(name) for name in ("gmail_refresh_token", "ynab_refresh_token", "plan_id"))
+
+
+def wallets_on(user: dict) -> bool:
+    """Does at least one wallet on /auto-import go to a YNAB account?"""
+    return any(m.get("enabled") for m in (user.get("mappings") or {}).values())
 
 
 def google_error_text(code: str | None) -> str:
@@ -604,10 +618,9 @@ def page():
         return render_template("auto_import.html", not_invited=True), 403
 
     user = signed_in_user() or {}
-    gmail_connected = bool(user.get("gmail_refresh_token"))
-    set_up = bool(gmail_connected and user.get("ynab_refresh_token") and user.get("plan_id"))
+    set_up = is_set_up(user)
     last_checked = (
-        _format_time(user.get("last_checked"), "%b %d, %I:%M %p PHT")
+        format_time(user.get("last_checked"), "%b %d, %I:%M %p PHT")
         if user.get("last_checked")
         else "not checked yet"
     )
@@ -617,7 +630,7 @@ def page():
         not_invited=False,
         set_up=set_up,
         gmail_email=user.get("email", ""),
-        enabled=bool(set_up and user.get("enabled")),
+        enabled=set_up and wallets_on(user),
         categorize_available=config.CATEGORIZE_AVAILABLE,
         categorize=bool(user.get("categorize")),
         plan_id=user.get("plan_id", ""),
@@ -952,12 +965,14 @@ def save_and_switch(user: dict, **fields) -> bool:
 
 def _receipts_on(user: dict, fields: dict) -> bool:
     """Will receipts be read once `fields` are saved?"""
-    if "payment_methods" in fields:  # still plain text here
-        return any(fields["receipt_senders"].values()) and any(
-            method["enabled"] for method in fields["payment_methods"].values()
-        )
+    senders = fields.get("receipt_senders", user.get("receipt_senders"))
+    saved = {**user, "receipt_senders": senders}
     try:
-        return receipts.receipts_on(user)
+        if "payment_methods" in fields:  # still plain text here
+            method_on = any(row["enabled"] for row in fields["payment_methods"].values())
+        else:
+            method_on = receipts.any_method_on(user)
+        return method_on and receipts.sender_enabled(saved, receipts.SOURCE_KEY)
     except (store.DecryptError, ValueError):
         return False  # unreadable, so no receipt can be imported either
 

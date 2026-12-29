@@ -74,6 +74,7 @@ Requirements:
 import functools
 import json
 import os
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
@@ -86,6 +87,7 @@ RUNS = "runs"  # subcollection of each user: one document per email and source
 ENCRYPTED_TOKENS = ("gmail_refresh_token", "ynab_refresh_token")
 ENCRYPTED_INPUTS = "password_inputs"  # {source key: {input name: value}}
 PAYMENT_METHODS = "payment_methods"  # {payment key: {account_id, account_name, enabled}}
+MAX_RUNS_READ = 200  # how far back list_runs() looks for the runs a page wants
 OLD_PAYMENT_METHODS = "grab_payments"  # its name when Grab was the only sender
 
 
@@ -279,16 +281,39 @@ def write_run(sub: str, msg_id: str, source_key: str, **result) -> None:
     _run_document(sub, msg_id, source_key).set(record)
 
 
-def list_runs(sub: str, limit: int = 20, after: datetime | None = None) -> list[dict]:
-    """The user's newest runs first, at most `limit`, for the run log on the page.
+def list_runs(
+    sub: str,
+    limit: int = 20,
+    after: datetime | None = None,
+    wanted: Callable[[dict], bool] | None = None,
+) -> list[dict]:
+    """The user's newest runs first, at most `limit`, each with its email's ID.
 
-    after - only runs after this time, e.g. the user's runs_cleared_at
+    list_runs("1234", limit=1)
+    -> [{"msg_id": "18c2f0a1b2", "source": "gcash", "status": "ok", ...}]
+
+    after  - only runs after this time, e.g. the user's runs_cleared_at
+    wanted - only runs it returns True for, e.g. receipts. Those are looked for
+             among the newest MAX_RUNS_READ runs: Firestore would need an index
+             set up by hand to pick them itself. Read a page at a time, so the
+             run log, which refreshes on its own, reads few documents.
     """
     query = _user_document(sub).collection(RUNS)
     if after is not None:
         query = query.where(filter=firestore.FieldFilter("ran_at", ">", after))
     query = query.order_by("ran_at", direction=firestore.Query.DESCENDING).limit(limit)
-    return [snapshot.to_dict() for snapshot in query.stream()]
+
+    runs, read, page = [], 0, query
+    while True:
+        snapshots = list(page.stream())
+        read += len(snapshots)
+        for snapshot in snapshots:
+            run = {**snapshot.to_dict(), "msg_id": snapshot.id.partition(":")[0]}
+            if wanted is None or wanted(run):
+                runs.append(run)
+        if len(runs) >= limit or len(snapshots) < limit or read >= MAX_RUNS_READ:
+            return runs[:limit]
+        page = query.start_after(snapshots[-1])
 
 
 def clear_runs(sub: str) -> None:

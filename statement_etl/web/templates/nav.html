@@ -1,6 +1,6 @@
 {#- The menu on every page. The page says which it is before including it:
       {% set nav = "upload" %}{% include "nav.html" %}
-    "upload", "auto-import", "settings", "transfer-rules", or "" (legal pages).
+    "upload", "auto-import", "receipts", "settings", "transfer-rules", or "" (legal pages).
     What isn't available in this mode isn't listed (app.py's *_enabled). -#}
 {%- set in_settings = nav == "settings" or (nav == "transfer-rules" and auto_import_enabled) %}
 {%- set in_statements = nav in ("upload", "auto-import") %}
@@ -13,6 +13,7 @@
   <div class="nav-row">
     {%- if auto_import_enabled %}
     <a href="/"{% if in_statements %} class="active"{% endif %}>Statements</a>
+    {{- item("receipts", "/receipts", "Receipts", "receipts-link") }}
     <a href="/settings" id="settings-link"{% if in_settings %} class="active"{% endif %}>Settings</a>
     {%- else %}
     {{- item("upload", "/", "Statements") }}

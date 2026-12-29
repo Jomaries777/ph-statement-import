@@ -30,7 +30,7 @@ Receipts already in YNAB keep their memos.
 
 - Each sender is off until the user turns it on. Someone already using Grab keeps it on.
 - One **Payment methods** table serves every sender: GCash, GrabPay Wallet, and cards by last 4 digits, each going to a YNAB account or "Don't import".
-- **Imported receipts** lists each one with its payee, date, amount, account, and an **Open email** link. Payee, date and amount are read from YNAB when the page is shown, not stored. If YNAB can't be reached, the row still shows its status and link.
+- **Imported receipts** lists each one with its payee, date, amount, account, and an **Open email** link. The link shows the email's text in the app, read from Gmail at that moment and not stored (changed 2026-12-29: a link into Gmail didn't open the email when the product owner tried it). Payee, date and amount are read from YNAB when the page is shown, not stored. If YNAB can't be reached, the row still shows its status and link.
 - "Clear" on Recent imports doesn't remove anything from this list.
 - Receipts imported before this change show only what was saved: account, status and the email link.
 
