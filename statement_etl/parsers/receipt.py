@@ -1,5 +1,6 @@
 """
-ph-statement-import - what the receipt parsers share (grab.py, green_gsm.py).
+ph-statement-import - what the receipt parsers share (grab.py, green_gsm.py,
+apple.py).
 
 A receipt parser reads one email's text into a Receipt, or raises a
 StatementError whose message is shown to the user. This has the Receipt, the
@@ -45,7 +46,7 @@ class Receipt:
             total=Decimal("225.00"), payment="grabpay")
     """
 
-    kind: str  # e.g. "food" or "ride"
+    kind: str  # e.g. "food", "ride" or "purchase"
     booking_id: str  # the sender's own number for it
     date: date  # the local (Manila) date printed on it
     total: Decimal  # pesos paid

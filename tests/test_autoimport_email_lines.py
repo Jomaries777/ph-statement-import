@@ -57,6 +57,27 @@ class EmailLinesTest(unittest.TestCase):
     def test_an_amount_without_a_label_keeps_its_own_line(self):
         self.assertEqual(shown("<p>Total</p><p>225.00</p>"), [("Total", ""), ("225.00", "")])
 
+    def test_a_peso_amount_goes_with_the_line_before_it(self):
+        self.assertEqual(
+            shown("<p>₱5.00</p><p>Total</p><p>₱225.00</p><p>₱9.00</p>"),
+            [("₱5.00", ""), ("Total", "₱225.00"), ("₱9.00", "")],
+        )
+
+    def test_what_the_email_hides_is_left_out(self):
+        self.assertEqual(
+            shown(
+                "<div>Shown<div style='Display: none'><div>Copy</div><p>Copy<br></div>"
+                "<img style='display:none'>Also shown</div>"
+            ),
+            [("Shown", ""), ("Also shown", "")],
+        )
+
+    def test_a_hidden_block_that_never_ends_hides_nothing(self):
+        self.assertEqual(
+            shown("<p>Total</p><div style='display:none'><p>Copy</p>"),
+            [("Total", ""), ("Copy", "")],
+        )
+
     def test_plain_text_and_empty_messages(self):
         self.assertEqual(
             shown("Total  225.00\n\n Paid\n", "text/plain"), [("Total 225.00", ""), ("Paid", "")]

@@ -1,6 +1,6 @@
 """
-ph-statement-import - receipts: the emails Grab and Green GSM send after each
-ride or food order, imported into YNAB as one transaction per receipt.
+ph-statement-import - receipts: the emails Grab, Green GSM and Apple send
+after each purchase, imported into YNAB as one transaction per receipt.
 
 Unlike a statement, a receipt isn't a PDF with a password. Each one says how it
 was paid (GCash, GrabPay Wallet, or a card's last 4 digits), and the user maps
@@ -52,7 +52,7 @@ import ynab
 
 from statement_etl import pipeline
 from statement_etl.autoimport import gmail, runner, store
-from statement_etl.parsers import grab, green_gsm
+from statement_etl.parsers import apple, grab, green_gsm
 from statement_etl.parsers.common import StatementError
 from statement_etl.parsers.receipt import PAYMENT_GRABPAY, payment_label
 from statement_etl.ynab_api import client, format
@@ -90,7 +90,19 @@ GREEN_GSM = Sender(
     parser=green_gsm,
     html_only=True,
 )
-SENDERS = {sender.key: sender for sender in (GRAB, GREEN_GSM)}  # as listed on the page
+APPLE = Sender(
+    key=apple.SOURCE,
+    name="Apple",
+    about="subscriptions and App Store",
+    # Apple's other emails, like "Your Subscription is Confirmed", show prices but aren't charges
+    email_query=(
+        "from:no_reply@email.apple.com "
+        'subject:("Your receipt from Apple" OR "Your invoice from Apple")'
+    ),
+    parser=apple,
+    html_only=True,
+)
+SENDERS = {sender.key: sender for sender in (GRAB, GREEN_GSM, APPLE)}  # as listed on the page
 
 
 def is_receipt_run(run: dict) -> bool:
