@@ -19,9 +19,12 @@ How to run it, from the repository's root folder:
            python -m statement_etl.ynab_api.accounts
     4. Send the transactions, then print what YNAB has:
            python -m intent.receipts.matching_test create --plan-id ID --account-id ID
-    5. In YNAB, open the account and approve the matches.
-    6. Print it again:
-           python -m intent.receipts.matching_test show --plan-id ID --account-id ID
+    5. Send the same statement rows again, as when a statement is imported twice.
+       YNAB should skip all four, and each case should still have what it had:
+           python -m intent.receipts.matching_test resend --plan-id ID --account-id ID
+    6. In YNAB, open the account and approve the matches, then repeat step 5.
+
+"show" instead of "resend" only prints.
 
 The output has only made-up transactions and their ids, never the token.
 Delete the spare plan when done.
@@ -102,13 +105,26 @@ def create(plan_id: str, account_id: str) -> None:
             sent = import_transactions([receipt(case, bought)], account_id, plan_id)
             print(f"Sent receipt {case}: {', '.join(sent.transaction_ids)}")
 
+    send_statement_rows(plan_id, account_id, bought + timedelta(days=2))
+
+
+def send_statement_rows(plan_id: str, account_id: str, on: date) -> None:
+    """Send every case's statement rows in one call, as a statement import does."""
     rows = [
-        statement_row(case, number, bought + timedelta(days=2))
+        statement_row(case, number, on)
         for case, (_, count, _) in CASES.items()
         for number in range(1, count + 1)
     ]
     sent = import_transactions(rows, account_id, plan_id)
     print(f"Sent {len(rows)} statement rows: {', '.join(sent.transaction_ids)}")
+    print(f"Skipped by YNAB as already imported: {len(sent.duplicate_import_ids or [])}")
+
+
+def resend(plan_id: str, account_id: str) -> None:
+    """Send the statement rows again; refused unless create() ran on this account."""
+    if not any(t.payee_name == RECEIPT_PAYEE for t in transactions_in(plan_id, account_id)):
+        raise SystemExit("Stopped, nothing sent: run create on this account first.")
+    send_statement_rows(plan_id, account_id, date.today() - timedelta(days=3))
 
 
 def show(plan_id: str, account_id: str) -> None:
@@ -129,12 +145,14 @@ def show(plan_id: str, account_id: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Test how YNAB matches receipts (spec step 0)")
-    parser.add_argument("action", choices=["create", "show"])
+    parser.add_argument("action", choices=["create", "resend", "show"])
     parser.add_argument("--plan-id", required=True)
     parser.add_argument("--account-id", required=True)
     args = parser.parse_args()
     if args.action == "create":
         create(args.plan_id, args.account_id)
+    elif args.action == "resend":
+        resend(args.plan_id, args.account_id)
     show(args.plan_id, args.account_id)
 
 
