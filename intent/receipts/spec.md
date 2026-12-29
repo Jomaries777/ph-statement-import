@@ -114,15 +114,15 @@ Each sender has a key, a Gmail search, and a function from text to a `Receipt`. 
 
 Only receipts for `GREEN AND SMART MOBILITY PHILIPPINES INC.` are read, with the payee `Green GSM`. Checked 2026-12-29: the email has two plain-text parts and one HTML part, and all three hold the same HTML markup. `gmail.message_text()` would return that markup twice, so this sender is read from the HTML part.
 
-**Apple.** Subscriptions and App Store purchases, about 43 emails in 2026. Four real ones were read, all paid with GCash.
+**Apple.** Subscriptions and App Store purchases, 43 emails in 2026. Looked at again on 2026-12-29: the ones opened from 2026 were paid with GCash, and two older ones with a Visa card.
 
 | Field | Example (made up) |
 |---|---|
-| Sender and subject | `no_reply@email.apple.com`, `Your receipt from Apple.` or `Your invoice from Apple.` |
-| Layout 1 | `December 5, 2026`, the items, `Subtotal`, then how it was paid and the total: `Invoice.GCASH` `₱199.00` |
-| Layout 2 | `INVOICE DATE 5 Dec 2026`, `BILLED TO Invoice.GCASH`, the items, `TOTAL ₱354.00` |
+| Sender and subject | `no_reply@email.apple.com`, `Your receipt from Apple.` or `Your invoice from Apple.` Either subject can have either layout. |
+| Layout 1 | `December 5, 2026`, the items, `Subtotal`, then how it was paid and the total: `Invoice.GCASH` `₱100.00` |
+| Layout 2 | `INVOICE DATE` `05 Dec 2026`, `BILLED TO` `Invoice.GCASH` or `Visa .... 1234`, the items, `TOTAL` `₱ 1,250.00`. The email holds all of it twice, for computers and for phones. |
 
-One email is one transaction, for the total, also when it lists several items. Not seen yet: an Apple receipt paid with a card or with Apple Account balance.
+One email is one transaction, for the total, also when it lists several items. The printed date is often the day before the email arrives in Manila. Not seen yet: an Apple receipt paid with Apple Account balance, or in two ways.
 
 **Maya.** The receipt for paying a shop through Maya, with the Maya wallet or with any card. 13 emails in 2026, for about 11 payments.
 
