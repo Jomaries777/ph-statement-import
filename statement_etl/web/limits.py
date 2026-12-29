@@ -5,7 +5,7 @@ ph-statement-import - rate limits for hosted mode (Flask-Limiter).
     PARSE_LIMIT        - POST /api/parse, the most expensive request (reads a PDF)
     CATEGORIZE_LIMIT   - POST /api/categorize (asks Gemini, on the server's key)
     OAUTH_LIMIT        - /oauth/login, /oauth/callback and /oauth/logout
-    AUTO_IMPORT_LIMIT  - /google/* and /api/auto-import*
+    AUTO_IMPORT_LIMIT  - /google/*, /api/auto-import* and /api/settings
 
 Counted per client IP. On Cloud Run that's the X-Forwarded-For address, which
 ProxyFix in app.py puts in request.remote_addr. The counts are kept in this

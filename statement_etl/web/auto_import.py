@@ -1,18 +1,23 @@
 """
-ph-statement-import - Gmail auto-import page, Google sign-in, and the scheduler
-and Gmail push routes (Blueprint "auto_import").
+ph-statement-import - the statements' auto-import page, Google sign-in, and the
+scheduler and Gmail push routes (Blueprint "auto_import").
+
+Gmail, YNAB, the plan and the payment methods are set up on /settings
+(web/settings.py), which uses the helpers here. Each page saves only its own
+fields, so neither erases the other's.
 
 Registered in web/app.py only when both config.HOSTED and GOOGLE_CLIENT_ID are
 set, so local runs and hosted deploys without Google credentials expose none of
 these routes:
 
-    GET  /auto-import             - setup view (W2) when off, run log (W3) when on
+    GET  /auto-import             - wallets (W2) when off, run log (W3) when on;
+                                    a link to /settings until that's done
     GET  /auto-import/runs        - just the Recent imports card, which the page
                                     re-fetches while an import runs
     GET  /google/login            - send the browser to Google's consent screen
     GET  /google/callback         - check state, a verified email on ALLOWED_GOOGLE_EMAILS,
                                     save token
-    POST /api/auto-import         - validate and save plan, mappings, password inputs
+    POST /api/auto-import         - validate and save mappings and password inputs
     POST /api/auto-import/test    - try password inputs on the newest statement email
     POST /api/auto-import/ynab-session - connect this browser to YNAB with the saved
                                     refresh token, for "Edit mappings"
@@ -26,7 +31,7 @@ these routes:
 Why YNAB is refreshed once on save: YNAB refresh tokens are single-use (each
 refresh rotates the token and invalidates the old one). Keeping the same
 refresh token in both the browser session and Firestore would break whichever
-side refreshes second. POST /api/auto-import refreshes once, saves the new
+side refreshes second. Saving either page refreshes once, saves the new
 refresh token in Firestore for background polls, and leaves only the short-lived
 access token in the browser session.
 
@@ -65,8 +70,6 @@ from flask import Blueprint, current_app, jsonify, redirect, render_template, re
 
 from statement_etl import pipeline
 from statement_etl.autoimport import gmail, receipts, runner, store
-from statement_etl.categorize import MIN_CONFIDENCE
-from statement_etl.parsers import grab
 from statement_etl.sources import SOURCES
 from statement_etl.web import config, ynab_oauth
 from statement_etl.web.limits import AUTO_IMPORT_LIMIT, limiter
@@ -214,7 +217,6 @@ RUN_BADGES = {
 # first account, then "gcash-2", "gcash-3", ... for more accounts of one source
 WALLET_ID_RE = re.compile(r"(?P<source>[a-z0-9_]+)(?:-(?P<number>[2-9]|[1-9]\d))?")
 MAX_WALLETS_PER_SOURCE = 5
-CARD_LAST4_RE = re.compile(r"\d{4}")
 
 
 # =============================================================================
@@ -361,34 +363,6 @@ def _wallet_rows(user: dict | None) -> list[dict]:
             )
         rows[-1]["last"] = True  # "+ Add another <source> account" goes after it
     return rows
-
-
-def _grab_page_rows(user: dict | None) -> dict:
-    """The saved payment methods in the shape the settings POST takes, for the page.
-
-    {"gcash": {"account_id": "a1", "account_name": "GCash", "enabled": True},
-     "card:1234": {"account_id": "a2", "account_name": "BPI", "enabled": True}}
-    -> {"gcash": {"enabled": True, "account_id": "a1", "account_name": "GCash"},
-        "grabpay": {"enabled": False, "account_id": "", "account_name": ""},
-        "cards": [{"last4": "1234", "enabled": True, "account_id": "a2",
-                   "account_name": "BPI"}]}
-
-    Nothing saved (or unreadable) shows the same rows, all off.
-    """
-    try:
-        saved = receipts.payment_methods(user) if user else {}
-    except (store.DecryptError, ValueError):
-        saved = {}
-    off = {"enabled": False, "account_id": "", "account_name": ""}
-    return {
-        "gcash": {**off, **saved.get(grab.PAYMENT_GCASH, {})},
-        "grabpay": {**off, **saved.get(grab.PAYMENT_GRABPAY, {})},
-        "cards": [
-            {"last4": payment.removeprefix("card:"), **off, **row}
-            for payment, row in saved.items()
-            if payment.startswith("card:")
-        ],
-    }
 
 
 def _wallet_number(wallet_id: str) -> int:
@@ -605,7 +579,8 @@ def signed_in_user() -> dict | None:
     return user
 
 
-def _google_error_text(code: str | None) -> str:
+def google_error_text(code: str | None) -> str:
+    """What /settings says when Google sign-in failed: "state_mismatch" -> "Google sign-in ..."."""
     if not code:
         return ""
     if code in GOOGLE_ERRORS:
@@ -620,40 +595,35 @@ def _google_error_text(code: str | None) -> str:
 
 @blueprint.get("/auto-import")
 def page():
-    """Render the auto-import setup view (W2) or active run-log view (W3).
+    """Render the wallets setup view (W2) or active run-log view (W3).
 
     GET /auto-import -> 200 HTML (or 403 invite-only page when ?not_invited=1)
+    Until Gmail, YNAB and the plan are set up, it only points to /settings.
     """
     if request.args.get("not_invited") == "1":
         return render_template("auto_import.html", not_invited=True), 403
 
-    user = signed_in_user()
-    gmail_connected = bool(user and user.get("gmail_refresh_token"))
-    enabled = bool(gmail_connected and user.get("enabled"))
+    user = signed_in_user() or {}
+    gmail_connected = bool(user.get("gmail_refresh_token"))
+    set_up = bool(gmail_connected and user.get("ynab_refresh_token") and user.get("plan_id"))
     last_checked = (
         _format_time(user.get("last_checked"), "%b %d, %I:%M %p PHT")
-        if user and user.get("last_checked")
+        if user.get("last_checked")
         else "not checked yet"
     )
 
     return render_template(
         "auto_import.html",
         not_invited=False,
-        gmail_connected=gmail_connected,
-        gmail_email=(user or {}).get("email", ""),
-        has_stored_data=user is not None,
-        has_saved_ynab=bool(user and user.get("ynab_refresh_token")),
-        enabled=enabled,
+        set_up=set_up,
+        gmail_email=user.get("email", ""),
+        enabled=bool(set_up and user.get("enabled")),
         categorize_available=config.CATEGORIZE_AVAILABLE,
-        categorize=bool((user or {}).get("categorize")),
-        min_confidence=MIN_CONFIDENCE,
-        plan_id=(user or {}).get("plan_id", ""),
-        plan_name=(user or {}).get("plan_name", ""),
+        categorize=bool(user.get("categorize")),
+        plan_id=user.get("plan_id", ""),
+        plan_name=user.get("plan_name", ""),
         last_checked=last_checked,
         sources=_wallet_rows(user),
-        grab_payments=_grab_page_rows(user),
-        max_grab_cards=MAX_WALLETS_PER_SOURCE,
-        google_error=_google_error_text(request.args.get("google_error")),
         **_recent_imports(user),
     )
 
@@ -690,33 +660,33 @@ def google_login():
 def google_callback():
     """Verify state and invite list, require a refresh token, and save the Google user.
 
-    GET /google/callback?code=...&state=... -> 302 /auto-import
+    GET /google/callback?code=...&state=... -> 302 /settings
     """
     if request.args.get("error"):
         session.pop("google_oauth_state", None)
-        return redirect("/auto-import?google_error=" + urllib.parse.quote(request.args["error"]))
+        return redirect("/settings?google_error=" + urllib.parse.quote(request.args["error"]))
 
     expected_state = session.pop("google_oauth_state", None)
     if not request.args.get("state") or request.args.get("state") != expected_state:
-        return redirect("/auto-import?google_error=state_mismatch")
+        return redirect("/settings?google_error=state_mismatch")
 
     try:
         tokens = gmail.exchange_code(request.args.get("code", ""))
         claims = gmail.decode_id_token(tokens.get("id_token", ""))
     except gmail.GmailError:
-        return redirect("/auto-import?google_error=token_exchange_failed")
+        return redirect("/settings?google_error=token_exchange_failed")
 
     sub = (claims.get("sub") or "").strip()
     email = (claims.get("email") or "").strip()
     family_name = (claims.get("family_name") or "").strip()
     given_name = (claims.get("given_name") or "").strip()
     if not sub or not email:
-        return redirect("/auto-import?google_error=missing_profile")
+        return redirect("/settings?google_error=missing_profile")
 
     # The invite list matches email addresses, so only trust one Google has verified
     if claims.get("email_verified") is not True:
         session.pop("google_sub", None)
-        return redirect("/auto-import?google_error=email_not_verified")
+        return redirect("/settings?google_error=email_not_verified")
 
     # Reject non-invited accounts before writing anything to Firestore or session
     if not is_email_allowed(email):
@@ -725,7 +695,7 @@ def google_callback():
 
     refresh_token = (tokens.get("refresh_token") or "").strip()
     if not refresh_token:
-        return redirect("/auto-import?google_error=missing_refresh_token")
+        return redirect("/settings?google_error=missing_refresh_token")
 
     existing = store.get_user(sub)
     fields = {
@@ -738,7 +708,7 @@ def google_callback():
         fields["enabled"] = False
     store.save_user(sub, **fields)
     session["google_sub"] = sub
-    return redirect("/auto-import")
+    return redirect("/settings")
 
 
 # =============================================================================
@@ -805,91 +775,15 @@ def _clean_wallet_accounts(
     return accounts, None
 
 
-def _clean_grab_row(raw: object, payment: str, label: str) -> tuple[dict | None, str | None]:
-    """One Grab payment method's `{"enabled", "account_id", "account_name"}`, cleaned.
-
-    ({"enabled": True, "account_id": " a1 ", "account_name": "GCash"}, "grabpay", "GrabPay Wallet")
-    -> ({"account_id": "a1", "account_name": "GCash", "enabled": True}, None)
-    An enabled row needs an account; a disabled one is saved with none.
-    """
-    if not isinstance(raw, dict):
-        return None, f"Invalid Grab payment {label}."
-    enabled = raw.get("enabled") is True
-    account_id = account_name = ""
-    if enabled:
-        account_id = str(raw.get("account_id") or "").strip()
-        account_name = str(raw.get("account_name") or "").strip()
-        if not account_id:
-            return None, f"Choose a YNAB account for Grab payments with {label}."
-    return {
-        "account_id": account_id,
-        "account_name": account_name or account_id,
-        "enabled": enabled,
-    }, None
-
-
-def _validate_grab_payments(raw: object) -> tuple[dict | None, str | None]:
-    """Validate the `grab_payments` of a POST /api/auto-import; returns `(cleaned, error_message)`.
-
-    {"gcash": {"enabled": True, "account_id": "a1", "account_name": "GCash"},
-     "cards": [{"last4": "1234", "enabled": True, "account_id": "a2", "account_name": "BPI"}]}
-    -> ({"gcash": {"account_id": "a1", "account_name": "GCash", "enabled": True},
-         "card:1234": {"account_id": "a2", "account_name": "BPI", "enabled": True}}, None)
-
-    Absent (None) means Grab is off: ({}, None). Grab rows may share a YNAB
-    account with each other and with statement wallets: a receipt is one
-    transaction, so there's no balance check to conflict.
-    """
-    if raw is None:
-        return {}, None
-    if not isinstance(raw, dict):
-        return None, "Invalid Grab payments."
-    cleaned = {}
-    for key, payment in (("gcash", grab.PAYMENT_GCASH), ("grabpay", grab.PAYMENT_GRABPAY)):
-        if key in raw:
-            row, err = _clean_grab_row(raw[key], payment, grab.payment_label(payment))
-            if err:
-                return None, err
-            cleaned[payment] = row
-    cards = raw.get("cards") or []
-    if not isinstance(cards, list):
-        return None, "Invalid Grab cards."
-    if len(cards) > MAX_WALLETS_PER_SOURCE:
-        return None, f"At most {MAX_WALLETS_PER_SOURCE} Grab cards."
-    for card in cards:
-        last4 = card.get("last4") if isinstance(card, dict) else None
-        last4 = last4.strip() if isinstance(last4, str) else ""
-        if not CARD_LAST4_RE.fullmatch(last4):
-            return None, "Card last 4 must be 4 digits."
-        payment = grab.card_payment(last4)
-        if payment in cleaned:
-            return None, f"Two Grab cards have the same last 4 digits ({last4})."
-        row, err = _clean_grab_row(card, payment, grab.payment_label(payment))
-        if err:
-            return None, err
-        cleaned[payment] = row
-    return cleaned, None
-
-
-def _validate_settings(body: object) -> tuple[dict | None, str | None]:
+def _validate_wallets(body: dict) -> tuple[dict | None, str | None]:
     """Validate a POST /api/auto-import payload; returns `(cleaned, error_message)`."""
-    if not isinstance(body, dict):
-        return None, "Expected a JSON object."
-    plan_id = (body.get("plan_id") or "").strip()
-    plan_name = (body.get("plan_name") or "").strip()
-    if not plan_id:
-        return None, "Choose a YNAB plan."
-
     raw_mappings = body.get("mappings")
     raw_inputs = body.get("password_inputs")
     if not isinstance(raw_mappings, dict):
-        return None, "Map at least one e-wallet or Grab payment method to a YNAB account."
+        return None, "Invalid wallets."
     if raw_inputs is not None and not isinstance(raw_inputs, dict):
         return None, "Invalid password inputs."
     raw_inputs = raw_inputs or {}
-    clean_grab, err = _validate_grab_payments(body.get("grab_payments"))
-    if err:
-        return None, err
 
     # Wallets: "gcash", "gcash-2", ...; each entry names its source (or, saved
     # before there could be several, its id is the source key)
@@ -970,22 +864,7 @@ def _validate_settings(body: object) -> tuple[dict | None, str | None]:
                 "enabled": enabled,
             }
 
-    if not seen_accounts and not any(row["enabled"] for row in clean_grab.values()):
-        return None, "Map at least one e-wallet or Grab payment method to a YNAB account."
-
-    return {
-        "plan_id": plan_id,
-        "plan_name": plan_name or plan_id,
-        "mappings": clean_mappings,
-        "password_inputs": clean_inputs,
-        "payment_methods": clean_grab,
-        # Grab has no switch of its own on the page yet: a method that's on turns it on
-        "receipt_senders": {
-            receipts.SOURCE_KEY: any(row["enabled"] for row in clean_grab.values())
-        },
-        # Gemini categorizes what each import creates; only where the server can
-        "categorize": config.CATEGORIZE_AVAILABLE and body.get("categorize") is True,
-    }, None
+    return {"mappings": clean_mappings, "password_inputs": clean_inputs}, None
 
 
 def _keep_access_token_only(state: dict, tokens: dict) -> None:
@@ -1000,7 +879,7 @@ def _keep_access_token_only(state: dict, tokens: dict) -> None:
     state.pop("refresh_token", None)
 
 
-def _rotate_ynab_refresh_token(sub: str, user: dict):
+def rotate_ynab_refresh_token(sub: str, user: dict):
     """Rotate the session's single-use YNAB refresh token into Firestore once.
 
     Returns None on success or an `error_response` tuple if YNAB isn't connected.
@@ -1034,39 +913,91 @@ def _rotate_ynab_refresh_token(sub: str, user: dict):
     return None
 
 
-@blueprint.post("/api/auto-import")
-@limiter.limit(AUTO_IMPORT_LIMIT)
-def save_settings():
-    """Save the chosen plan, mappings, password inputs and Grab payments, and turn auto-import on.
-
-    POST /api/auto-import {"plan_id": "...", "mappings": {...}, "password_inputs": {...},
-                           "grab_payments": {...}}
-    -> {"enabled": True}
-    """
+def gmail_user() -> tuple[dict | None, tuple | None]:
+    """(the signed-in, invited user with Gmail connected, None), or (None, an error response)."""
     user = signed_in_user()
     if not user or not user.get("gmail_refresh_token"):
-        return error_response("Connect Gmail first.", 401)
+        return None, error_response("Connect Gmail first.", 401)
     if not is_email_allowed(user.get("email", "")):
-        return error_response("This Google account is not on the invite list.", 403)
+        return None, error_response("This Google account is not on the invite list.", 403)
+    return user, None
 
-    cleaned, validation_error = _validate_settings(request.get_json(silent=True))
+
+def save_and_switch(user: dict, **fields) -> bool:
+    """Save these settings, and turn the background checks on or off to match.
+
+    save_and_switch(user, mappings={...}, password_inputs={...}) -> True
+    They're on while any wallet or any receipt sender is; the fields not given
+    keep what was saved. Returns whether they're on.
+    """
+    mappings = fields.get("mappings", user.get("mappings")) or {}
+    on = any(m.get("enabled") for m in mappings.values()) or _receipts_on(user, fields)
+    fields["enabled"] = on
+    if on and not user.get("enabled"):
+        # From now on: emails from before it was turned on (again) aren't imported
+        fields["last_checked"] = datetime.now(UTC)
+    if not on and user.get("gmail_watch_expires"):
+        fields["gmail_watch_expires"] = None
+    store.save_user(user["sub"], **fields)
+
+    if on:
+        # Gmail push, so a statement is imported within seconds, not at the next poll.
+        # Never raises: without push, the 15-minute poll still imports.
+        runner.start_watch(user)
+    elif user.get("gmail_watch_expires"):
+        with contextlib.suppress(store.DecryptError):
+            _stop_gmail_push(store.decrypt(user["gmail_refresh_token"]))
+    return on
+
+
+def _receipts_on(user: dict, fields: dict) -> bool:
+    """Will receipts be read once `fields` are saved?"""
+    if "payment_methods" in fields:  # still plain text here
+        return any(fields["receipt_senders"].values()) and any(
+            method["enabled"] for method in fields["payment_methods"].values()
+        )
+    try:
+        return receipts.receipts_on(user)
+    except (store.DecryptError, ValueError):
+        return False  # unreadable, so no receipt can be imported either
+
+
+@blueprint.post("/api/auto-import")
+@limiter.limit(AUTO_IMPORT_LIMIT)
+def save_wallets():
+    """Save which YNAB account each wallet goes to, and its password inputs.
+
+    POST /api/auto-import {"plan_id": "...", "mappings": {...}, "password_inputs": {...}}
+    -> {"enabled": True}
+
+    plan_id is the plan the page listed accounts from. If it isn't the saved
+    one any more, or the page is from before /settings (it sends
+    grab_payments), nothing is saved: its accounts may belong to another plan.
+    """
+    user, error = gmail_user()
+    if error:
+        return error
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return error_response("Expected a JSON object.", 400)
+    if "grab_payments" in body:
+        return error_response("This page was updated. Reload it, then save again.", 409)
+    if not user.get("plan_id"):
+        return error_response("Choose a YNAB plan in Settings first.", 400)
+    if body.get("plan_id") != user["plan_id"]:
+        return error_response(
+            "The YNAB plan was changed in Settings. Reload this page, then save again.", 409
+        )
+
+    cleaned, validation_error = _validate_wallets(body)
     if validation_error:
         return error_response(validation_error, 400)
 
-    ynab_err = _rotate_ynab_refresh_token(user["sub"], user)
+    ynab_err = rotate_ynab_refresh_token(user["sub"], user)
     if ynab_err:
         return ynab_err
 
-    fields = {"enabled": True, **cleaned}
-    # Stamp last_checked on first activation so old historical emails aren't imported
-    if not user.get("last_checked"):
-        fields["last_checked"] = datetime.now(UTC)
-    store.save_user(user["sub"], **fields)
-
-    # Gmail push, so a statement is imported within seconds, not at the next poll.
-    # Never raises: without push, the 15-minute poll still imports.
-    runner.start_watch(user)
-    return jsonify({"enabled": True})
+    return jsonify({"enabled": save_and_switch(user, **cleaned)})
 
 
 @blueprint.post("/api/auto-import/ynab-session")

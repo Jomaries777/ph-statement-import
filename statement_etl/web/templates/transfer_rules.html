@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
+{% set nav = "transfer-rules" %}{% include "nav.html" %}
 <!-- static/transfer_rules.js draws the rules table from these data-* values -->
 <main class="narrow" id="transfer-rules-main"
       data-hosted="{{ 'true' if hosted else 'false' }}"
@@ -14,11 +15,7 @@
       data-plan-id="{{ plan_id or '' }}"
       data-rules='{{ rules|tojson }}'>
   <header>
-    <a class="btn-link secondary" href="/">◂ Manual upload</a>
     <h1>Transfer rules</h1>
-    {%- if hosted %}
-    <a class="btn-link secondary" href="/auto-import">Auto-import ▸</a>
-    {%- endif %}
   </header>
 
   <p class="muted intro-note">Money you move between your own banks shows on both
@@ -29,7 +26,7 @@
   <section id="card-sign-in" class="card">
     <h2>Sign in first</h2>
     <p>Transfer rules are saved with your Google account.
-      <a href="/auto-import">Sign in with Google on the Auto-import page</a>, then come back.</p>
+      <a href="/settings">Sign in with Google in Settings</a>, then come back.</p>
   </section>
   {%- else %}
 

@@ -22,6 +22,7 @@ from statement_etl.web import (
     auto_import,
     config,
     limits,
+    settings,
     state,
     transfer_rules,
     upload,
@@ -48,6 +49,7 @@ WEB_MODULES = (
     ynab_auth,
     upload,
     auto_import,
+    settings,
     transfer_rules,
     app,
 )

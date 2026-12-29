@@ -20,6 +20,14 @@ body { margin: 0; background: var(--bg); color: var(--text);
        font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
 main { max-width: 1400px; margin: 0 auto; padding: 24px 16px 64px; }
 header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; gap: 12px; flex-wrap: wrap; }
+/* The menu on every page (templates/nav.html); the second row is the section's pages */
+.site-nav { background: var(--card); border-bottom: 1px solid var(--border); padding: 0 16px; }
+.nav-row { max-width: 1400px; margin: 0 auto; display: flex; flex-wrap: wrap; gap: 0 20px; }
+.nav-row a { padding: 10px 0; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; }
+.nav-row a:hover { color: var(--text); }
+.nav-row a.active { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
+.nav-sub { font-size: 14px; border-top: 1px solid var(--border); }
+.nav-sub a { padding: 7px 0; }
 .header-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 h1 { font-size: 22px; margin: 0; }
 .pill { font-size: 13px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border);
@@ -87,7 +95,17 @@ main.narrow { max-width: 920px; }
 #transfer-rules-main td input { min-width: 10em; }
 .no-margin { margin: 0; }
 .no-top-margin { margin-top: 0; }
-#grab-heading { font-size: 15px; margin: 20px 0 0; }
+/* Settings page (templates/settings.html) */
+.save-bar { margin: 0 0 24px; }
+/* On a phone each payment method is stacked, so its account and Remove aren't cut off */
+@media (max-width: 600px) {
+  #payment-table thead { display: none; }
+  #payment-table tr, #payment-table td { display: block; width: auto; }
+  #payment-table td { border: 0; padding: 6px 10px; }
+  #payment-table td:empty { display: none; }
+  #payment-table tr { border-bottom: 1px solid var(--border); padding: 6px 0; }
+  #payment-table .account-select { width: 100%; min-width: 0; max-width: none; }
+}
 .spaced-between { justify-content: space-between; }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); display: inline-block; }
 .dot.on { background: var(--ok); }

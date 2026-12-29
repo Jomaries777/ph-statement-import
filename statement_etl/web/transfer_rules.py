@@ -45,7 +45,7 @@ def _hosted_user() -> tuple[dict | None, tuple | None]:
     """(the signed-in, invited Google user, None), or (None, an error response)."""
     user = signed_in_user()
     if not user:
-        return None, error_response("Sign in with Google on the Auto-import page first.", 401)
+        return None, error_response("Sign in with Google in Settings first.", 401)
     if not is_email_allowed(user.get("email", "")):
         return None, error_response("This Google account is not on the invite list.", 403)
     return user, None

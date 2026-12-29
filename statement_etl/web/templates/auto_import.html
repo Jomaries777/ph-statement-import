@@ -7,48 +7,13 @@
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
-{#- One Grab payment method's YNAB account: the same select the wallet rows use.
-    `name` is how the page words it ("GCash", "Card ending 1234"). -#}
-{%- macro grab_account_select(name, row) %}
-<select class="account-select" data-saved-account-id="{{ row.account_id }}"
-        aria-label="YNAB account for Grab {{ name }}" disabled>
-  <option value="">Don't import</option>
-  {%- if row.account_id %}
-  <option value="{{ row.account_id }}" selected>{{ row.account_name }}</option>
-  {%- endif %}
-</select>
-{%- endmacro %}
-
-{#- A saved Grab card (or, with an empty `card`, the blank row "+ Add a card" copies) #}
-{%- macro grab_card_row(card) %}
-<tr data-grab="card">
-  <td class="wallet-cell">
-    <div class="input-field">
-      <input type="text" data-grab-last4 aria-label="Card last 4 digits"
-             placeholder="Last 4 digits" value="{{ card.last4 }}"
-             autocomplete="off" inputmode="numeric" maxlength="4">
-      <span class="field-note muted">Card last 4 digits</span>
-    </div>
-  </td>
-  <td class="account-cell">{{ grab_account_select("Card ending " ~ card.last4 if card.last4 else "card", card) }}</td>
-  <td class="test-cell">
-    <button type="button" class="secondary small-btn remove-grab-card-btn"
-            aria-label="Remove this Grab card">Remove</button>
-  </td>
-</tr>
-{%- endmacro %}
-
+{% set nav = "auto-import" %}{% include "nav.html" %}
 <main class="narrow" id="auto-import-main"
       data-enabled="{{ 'true' if enabled else 'false' }}"
-      data-gmail-connected="{{ 'true' if gmail_connected else 'false' }}"
-      data-has-saved-ynab="{{ 'true' if has_saved_ynab else 'false' }}">
+      data-plan-id="{{ plan_id }}">
   <header>
-    <a class="btn-link secondary" href="/">◂ Manual upload</a>
     <h1>Auto-import from Gmail</h1>
-    <a id="transfer-rules-link" class="btn-link secondary" href="/transfer-rules">Transfer rules</a>
   </header>
-
-  <div id="page-msg" class="msg hidden"></div>
 
   {%- if not_invited %}
   <section id="card-invite-only" class="card">
@@ -59,6 +24,16 @@
     <div class="actions spaced">
       <a class="btn-link" href="/">Back to manual upload</a>
       <a class="btn-link secondary" href="/google/login">Try another Google account</a>
+    </div>
+  </section>
+  {%- elif not set_up %}
+  <section id="card-set-up" class="card">
+    <h2>Set up Gmail and YNAB first</h2>
+    <p>When a statement email arrives, it's imported to YNAB <strong>unapproved</strong>, so you
+      still review it there. Connect Gmail and YNAB and choose your plan in Settings, then come
+      back to choose your wallets. Invite only.</p>
+    <div class="actions">
+      <a class="btn-link" href="/settings">Go to Settings</a>
     </div>
   </section>
   {%- else %}
@@ -78,7 +53,7 @@
         <dd>{{ plan_name }} ✓</dd>
         {%- if categorize_available %}
         <dt>Categorize</dt>
-        <dd>{% if categorize %}With Gemini, after each import{% else %}<span class="muted">Off · turn it on in Edit mappings</span>{% endif %}</dd>
+        <dd>{% if categorize %}With Gemini, after each import{% else %}<span class="muted">Off · <a href="/settings">turn it on in Settings</a></span>{% endif %}</dd>
         {%- endif %}
       </dl>
       <div class="table-wrap">
@@ -93,25 +68,6 @@
               {%- else %}
               <td class="muted">Not imported</td>
               {%- endif %}
-            </tr>
-            {%- endfor %}
-            {#- Only the Grab rows that are on; the setup view below has them all #}
-            {%- if grab_payments.gcash.enabled %}
-            <tr>
-              <td>Grab · GCash</td>
-              <td><strong>{{ grab_payments.gcash.account_name }}</strong></td>
-            </tr>
-            {%- endif %}
-            {%- if grab_payments.grabpay.enabled %}
-            <tr>
-              <td>Grab · GrabPay Wallet</td>
-              <td><strong>{{ grab_payments.grabpay.account_name }}</strong></td>
-            </tr>
-            {%- endif %}
-            {%- for card in grab_payments.cards if card.enabled %}
-            <tr>
-              <td>Grab · Card ending {{ card.last4 }}</td>
-              <td><strong>{{ card.account_name }}</strong></td>
             </tr>
             {%- endfor %}
           </tbody>
@@ -130,56 +86,19 @@
     <p class="muted intro-note">When a statement email arrives, it's imported to YNAB
       <strong>unapproved</strong>, so you still review it there. Invite only.</p>
 
-    <!-- ① Gmail -->
-    <section id="card-gmail" class="card{% if gmail_connected %} complete{% endif %}">
-      <h2><span><span class="num">1</span>Gmail</span><span class="done">✓</span></h2>
-      <div id="gmail-on" class="actions{% if not gmail_connected %} hidden{% endif %}">
-        <span id="gmail-on-label">● Connected as <strong>{{ gmail_email }}</strong></span>
-        <a class="btn-link secondary" href="/google/login">Switch account</a>
-      </div>
-      <div id="gmail-off" class="actions{% if gmail_connected %} hidden{% endif %}">
-        <span class="muted">○ Not connected</span>
-        <a id="gmail-connect-btn" class="btn-link" href="/google/login">Connect Gmail</a>
-      </div>
-      <p class="small-note muted">Read-only access. Only emails matching the statement search are opened.</p>
-      <div id="gmail-msg" class="msg err{% if not google_error %} hidden{% endif %}">{{ google_error }}</div>
-    </section>
+    <div id="ynab-off" class="msg warn hidden">
+      <span id="ynab-msg"></span> <a href="/settings">Open Settings</a>
+    </div>
 
-    <!-- ② YNAB -->
-    <section id="card-ynab" class="card">
-      <h2><span><span class="num">2</span>YNAB</span><span class="done">✓</span></h2>
-      <div id="ynab-off" class="actions">
-        <span class="muted">○ Not connected</span>
-        <button id="connect-btn" type="button">Connect with YNAB login</button>
-      </div>
-      <div id="ynab-on" class="actions hidden">
-        <span id="ynab-on-label">● Connected to YNAB (YNAB login)</span>
-        <button id="reconnect-ynab-btn" class="secondary" type="button">Reconnect</button>
-      </div>
-      <div id="ynab-msg" class="msg hidden"></div>
-    </section>
-
-    <!-- ③ YNAB plan -->
-    <section id="card-plan" class="card disabled">
-      <h2><span><span class="num">3</span>YNAB plan</span><span class="done">✓</span></h2>
-      <div class="row">
-        <label for="plan">Plan</label>
-        <select id="plan" data-saved-plan-id="{{ plan_id }}">
-          <option value="">— connect to YNAB first —</option>
-        </select>
-      </div>
-      <div id="plan-msg" class="msg hidden"></div>
-    </section>
-
-    <!-- ④ Map e-wallets to YNAB accounts -->
+    <!-- Map e-wallets to YNAB accounts -->
     <section id="card-mappings" class="card">
-      <h2><span><span class="num">4</span>Map wallets to YNAB accounts</span><span class="done">✓</span></h2>
+      <h2><span>Map wallets to YNAB accounts</span><span class="done">✓</span></h2>
       <div class="table-wrap no-top-margin">
         <table id="mapping-table">
           <thead>
             <tr>
               <th>Wallet</th>
-              <th id="account-col-header">YNAB account</th>
+              <th>YNAB account in "{{ plan_name }}"</th>
               <th>To open the PDF</th>
               <th></th>
             </tr>
@@ -252,7 +171,7 @@
               </td>
               <td class="test-cell">
                 <button type="button" class="secondary small-btn test-btn{% if s.shared_password and s.extra %} hidden{% endif %}"
-                        data-source="{{ s.key }}"{% if not gmail_connected %} disabled{% endif %}>Test</button>
+                        data-source="{{ s.key }}">Test</button>
                 <button type="button" class="secondary small-btn remove-wallet-btn{% if not s.extra %} hidden{% endif %}"
                         aria-label="Remove this {{ s.name }} account">Remove</button>
               </td>
@@ -274,55 +193,9 @@
         number: the statement email names it, so each statement goes to the right account.
         GoTyme's savings statement holds every GoalSave account: add a row for each, up to 5,
         with the last 5 digits of its GoalSave No.</p>
-
-      <!-- Grab e-receipts: one row per way of paying, each to its own YNAB account -->
-      <h3 id="grab-heading">Grab receipts</h3>
-      <p class="small-note muted">Each Grab receipt goes to the account that paid. GCash and card
-        receipts merge with the statement row when it's imported.</p>
-      <div class="table-wrap">
-        <table id="grab-table" data-max-cards="{{ max_grab_cards }}">
-          <thead>
-            <tr><th>Paid with</th><th>YNAB account</th><th></th></tr>
-          </thead>
-          <tbody>
-            <tr data-grab="gcash">
-              <td class="wallet-cell"><strong>GCash</strong></td>
-              <td class="account-cell">{{ grab_account_select("GCash", grab_payments.gcash) }}</td>
-              <td></td>
-            </tr>
-            <tr data-grab="grabpay">
-              <td class="wallet-cell"><strong>GrabPay Wallet</strong></td>
-              <td class="account-cell">{{ grab_account_select("GrabPay Wallet", grab_payments.grabpay) }}</td>
-              <td></td>
-            </tr>
-            {%- for card in grab_payments.cards %}
-            {{ grab_card_row(card) }}
-            {%- endfor %}
-            <tr class="add-wallet-row">
-              <td colspan="3">
-                <button type="button" id="add-grab-card-btn" class="secondary small-btn">+ Add a card</button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <template id="grab-card-template">
-        {{ grab_card_row({"last4": "", "account_id": "", "account_name": ""}) }}
-      </template>
-      {%- if categorize_available %}
-      <!-- Hosted with a Gemini key only (config.CATEGORIZE_AVAILABLE) -->
-      <div class="opt-in">
-        <label class="check"><input id="categorize" type="checkbox"{% if categorize %} checked{% endif %}>
-          Categorize new transactions with Gemini</label>
-        <p class="small-note muted">After each import, sends the new transactions' date, account,
-          payee, memo and amount, and your category names, to Google Gemini. Only categories
-          Gemini is at least {{ min_confidence }}% sure of are set; the others stay uncategorized.
-          <a href="/privacy">Privacy</a></p>
-      </div>
-      {%- endif %}
       <div class="msg info">ⓘ Statement emails arrive when you request them in your e-wallet or
-        bank app; each one is imported within 15 minutes. Your connections and password details
-        are stored encrypted until you turn this off.</div>
+        bank app; each one is imported within 15 minutes. Your password details are stored
+        encrypted until you <a href="/settings">turn this off and delete them</a>.</div>
       <div id="save-msg" class="msg hidden"></div>
       <div class="actions spaced">
         <button id="save-btn" type="button" disabled>{% if enabled %}Save changes{% else %}Turn on{% endif %}</button>
@@ -333,19 +206,11 @@
     </section>
   </div>
 
-  <!-- Turn off and delete: shown whenever a Firestore record exists for this Google account -->
-  <section id="card-delete" class="card{% if not has_stored_data %} hidden{% endif %}">
-    <div class="actions spaced-between">
-      <span class="muted">Deletes your stored settings and run log, and revokes Gmail access.</span>
-      <button id="delete-btn" class="danger" type="button">Turn off and delete my data</button>
-    </div>
-    <div id="delete-msg" class="msg hidden"></div>
-  </section>
-
   {%- endif %}
 </main>
 {% include "footer.html" %}
 
+<script src="/static/ynab_connect.js"></script>
 <script src="/static/auto_import.js"></script>
 </body>
 </html>
