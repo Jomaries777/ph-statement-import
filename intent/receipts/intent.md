@@ -1,5 +1,5 @@
 # Intent: receipts from Gmail to YNAB
-Author: Jomaries777 (repo owner). Status: approved 2026-12-29.
+Author: Jomaries777 (repo owner). Status: approved 2026-12-29. Apple and Maya added 2026-12-29, at the product owner's request.
 
 ## Problem
 Spending reaches YNAB only when the monthly statement is imported, or when it's typed in by hand.
@@ -16,7 +16,7 @@ Statements and Receipts are separate sections, each with auto-import and manual 
 ## Affected users and systems
 People who use auto-import, and people who upload by hand.
 Gmail (read-only), the YNAB API, the app's saved settings and import history, and its privacy page.
-Senders: Grab (already working from Gmail), then Green GSM, whose receipts are sent by 2C2P.
+Senders: Grab (already working from Gmail), then Green GSM, whose receipts are sent by 2C2P, then Apple and Maya.
 
 ## Constraints
 The app leaves a receipt's memo blank and never fills it in later, even after the statement is matched.

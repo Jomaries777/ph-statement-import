@@ -1,5 +1,6 @@
 # Spec: receipts from Gmail to YNAB
 From: [intent.md](intent.md), approved 2026-12-29. Status: approved 2026-12-29, including concern 2 (the balance check leaves out uncleared entries).
+Changed 2026-12-29, waiting for approval: Green GSM, Apple and Maya now come before manual upload. See "Order of delivery" and "Senders".
 
 ## Areas of concern
 
@@ -7,7 +8,7 @@ These need the product owner's decision or attention before the build.
 
 1. **The design rests on an untested YNAB behavior.** If YNAB doesn't match a blank-memo receipt to its statement row, every GCash and card purchase is counted twice. Step 0 tests this, and a failure stops the build.
 2. **The balance check would ignore uncleared entries typed by hand.** Today it counts them, on purpose (`test_uncleared_hand_entry_counts`). With blank memos, a receipt and an uncleared hand entry look the same, so both would be left out. See "Recognizing receipts".
-3. **No real "email saved as PDF" has been read yet.** The upload parsers need one sample per layout: GrabFood, Grab ride and Green GSM. Names, places, references and card digits are changed before anything is committed.
+3. **No real "email saved as PDF" has been read yet.** The upload parsers need one sample per layout, starting with GrabFood, Grab ride and Green GSM, before step 6. Names, places, references and card digits are changed before anything is committed.
 4. **The privacy page is out of date now.** It says auto-import opens only emails with statement PDFs, but Grab receipts are already read. Step 1 fixes it.
 
 ## Behavior
@@ -16,7 +17,7 @@ These need the product owner's decision or attention before the build.
 
 | Field | Value |
 |---|---|
-| Payee | `GrabFood`, `Grab` (rides) or `Green GSM` |
+| Payee | `GrabFood`, `Grab` (rides), `Green GSM`, `Apple`, or the shop named on a Maya receipt |
 | Memo | Blank. The app never writes one, also after the statement is matched. YNAB may add its own. |
 | Amount and date | The total and local date on the receipt |
 | Account | The one its payment method is mapped to |
@@ -29,7 +30,7 @@ Receipts already in YNAB keep their memos.
 ### Receipts: auto-import
 
 - Each sender is off until the user turns it on. Someone already using Grab keeps it on.
-- One **Payment methods** table serves every sender: GCash, GrabPay Wallet, and cards by last 4 digits, each going to a YNAB account or "Don't import".
+- One **Payment methods** table serves every sender: GCash, GrabPay Wallet, Maya Wallet (from step 5), and cards by last 4 digits, each going to a YNAB account or "Don't import".
 - **Imported receipts** lists each one with its payee, date, amount, account, and an **Open email** link. The link shows the email's text in the app, read from Gmail at that moment and not stored (changed 2026-12-29: a link into Gmail didn't open the email when the product owner tried it). Payee, date and amount are read from YNAB when the page is shown, not stored. If YNAB can't be reached, the row still shows its status and link.
 - "Clear" on Recent imports doesn't remove anything from this list.
 - Receipts imported before this change show only what was saved: account, status and the email link.
@@ -111,7 +112,30 @@ Each sender has a key, a Gmail search, and a function from text to a `Receipt`. 
 | Date | `Transaction Date/Time : 05-Dec-2026 08:15:00 PM` |
 | Paid with | `Paid via: Visa 400000XXXXXX1234` |
 
-A short list turns merchants into payees, starting with `GREEN AND SMART MOBILITY PHILIPPINES INC.` → `Green GSM`. Read through a Gmail connector, the body was HTML markup with the receipt in it twice, so check early what `gmail.message_text()` returns.
+Only receipts for `GREEN AND SMART MOBILITY PHILIPPINES INC.` are read, with the payee `Green GSM`. Checked 2026-12-29: the email has two plain-text parts and one HTML part, and all three hold the same HTML markup. `gmail.message_text()` would return that markup twice, so this sender is read from the HTML part.
+
+**Apple.** Subscriptions and App Store purchases, about 43 emails in 2026. Four real ones were read, all paid with GCash.
+
+| Field | Example (made up) |
+|---|---|
+| Sender and subject | `no_reply@email.apple.com`, `Your receipt from Apple.` or `Your invoice from Apple.` |
+| Layout 1 | `December 5, 2026`, the items, `Subtotal`, then how it was paid and the total: `Invoice.GCASH` `₱199.00` |
+| Layout 2 | `INVOICE DATE 5 Dec 2026`, `BILLED TO Invoice.GCASH`, the items, `TOTAL ₱354.00` |
+
+One email is one transaction, for the total, also when it lists several items. Not seen yet: an Apple receipt paid with a card or with Apple Account balance.
+
+**Maya.** The receipt for paying a shop through Maya, with the Maya wallet or with any card. 13 emails in 2026, for about 11 payments.
+
+| Field | Example (made up) |
+|---|---|
+| Sender and subject | `noreply@maya.ph`, `Maya \| Successful payment to <SHOP>` |
+| Amount | `You sent ₱ 1,500.00 as payment for <SHOP>` |
+| Date | `Payment Date and Time` `5 Dec 2026, 8:15PM` |
+| Paid with | `Payment Method`: a mobile number for the Maya wallet, or a card's last 4 digits |
+
+The mobile number is never saved or shown: it only means "Maya Wallet". Maya sometimes sends one payment's receipt twice, as two emails with the same reference number, so checking the email's ID isn't enough. Its plan settles how the second one is recognized without storing purchase details.
+
+Looked at on 2026-12-29 and not added: Starbucks reloads and Globe bill payments don't say how they were paid, Cebu Pacific gives only a code, BPI Online's are mostly transfers and card payments, and the rest are few or not in pesos. Their purchases still come from the statements.
 
 ### Settings
 
@@ -133,11 +157,15 @@ Each step is its own pull request, and the app works after each one.
 | 0 | Test YNAB's matching in a spare plan | The results are recorded below |
 | 1 | Blank memo, the new "waiting for its statement" rule, saved YNAB IDs, privacy page | A Grab receipt followed by its statement leaves one transaction, with no false balance warning |
 | 2 | Statements, Receipts and Settings pages; imported receipts list; shared payment methods | An existing Grab user has nothing to set up again |
-| 3 | Manual upload of Grab receipt PDFs | A saved Grab email can be imported in local mode, and uploading it again asks first |
-| 4 | Green GSM through 2C2P, by email and PDF | The receipt goes to the account its card is mapped to |
-| 5 | Needs review | An unmapped receipt can be imported from the page, once |
+| 3 | Green GSM through 2C2P, from Gmail | The receipt goes to the account its card is mapped to |
+| 4 | Apple, from Gmail | Both layouts go to the account that paid, once per email |
+| 5 | Maya, from Gmail | A payment goes to the wallet's or card's account, also once when its email comes twice |
+| 6 | Manual upload of receipt PDFs: Grab and Green GSM | A saved email can be imported in local mode, and uploading it again asks first |
+| 7 | Needs review | An unmapped receipt can be imported from the page, once |
 
-Until step 5, a receipt that can't be placed is recorded with a message, as today.
+The order changed on 2026-12-29: receipts from Gmail import on their own, about 100 a year from the three new senders, while a PDF has to be saved by hand each time. Manual upload was step 3, Green GSM step 4 and Needs review step 5.
+
+Until step 7, a receipt that can't be placed is recorded with a message, as today.
 
 ### Step 0: the test
 
