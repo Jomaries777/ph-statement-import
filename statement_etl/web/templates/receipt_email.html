@@ -11,7 +11,7 @@
 <main class="narrow">
   <p><a href="/receipts">← Back to Receipts</a></p>
   <header>
-    <h1>Grab receipt email</h1>
+    <h1>{{ sender ~ " receipt email" if sender else "Receipt email" }}</h1>
   </header>
   <section class="card">
     {%- if error %}

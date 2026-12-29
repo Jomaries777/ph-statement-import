@@ -95,6 +95,7 @@ class FakeGmail:
     GmailError = gmail.GmailError
     # Plain functions of a fetched message: the real ones
     message_text = staticmethod(gmail.message_text)
+    html_text = staticmethod(gmail.html_text)
     attachment_names = staticmethod(gmail.attachment_names)
 
     def __init__(self):
@@ -111,8 +112,10 @@ class FakeGmail:
         attachment=("statement.pdf", PDF),
         attachments=None,
         body="",
+        html=None,
     ):
-        """`attachment` is one (filename, bytes) or None; `attachments` a list of them."""
+        """`attachment` is one (filename, bytes) or None; `attachments` a list of them.
+        `body` is its plain text; `html` its HTML part, if it has one."""
         if attachments is None:
             attachments = [attachment] if attachment else []
         self.emails.append(
@@ -122,6 +125,7 @@ class FakeGmail:
                 "received": received,
                 "attachments": attachments,
                 "body": body,
+                "html": html,
             }
         )
 
@@ -141,13 +145,20 @@ class FakeGmail:
 
     def get_message(self, access_token, msg_id):
         email = self._email(msg_id)
-        text = base64.urlsafe_b64encode(email["body"].encode()).decode()
+        texts = [("text/plain", email["body"]), ("text/html", email["html"])]
         return {
             "id": msg_id,
             "internalDate": str(int(email["received"].timestamp() * 1000)),
             "payload": {
                 "mimeType": "multipart/mixed",
-                "parts": [{"mimeType": "text/plain", "body": {"data": text}}]
+                "parts": [
+                    {
+                        "mimeType": mime,
+                        "body": {"data": base64.urlsafe_b64encode(text.encode()).decode()},
+                    }
+                    for mime, text in texts
+                    if text is not None
+                ]
                 + [{"filename": name, "body": {}} for name, _pdf in email["attachments"]],
             },
         }

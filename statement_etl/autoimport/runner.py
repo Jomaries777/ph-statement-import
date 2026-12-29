@@ -12,7 +12,7 @@ everything comes from the user's stored settings (store.py):
     process_push(email)       - the one user whose inbox changed. Never raises.
       process_user(user)        1. a fresh Gmail access token
                                 2. renew Gmail push if it ends within a day
-                                3. receipts.find_new_receipts() (Grab e-receipts), and
+                                3. receipts.find_new_receipts() for each turned-on sender, and
                                    find_new_emails() for each source with a wallet mapped
                                    to an account, and the wallet each email is for
                                    (_wallet_for(): with several GCash accounts, the
@@ -254,7 +254,7 @@ def process_user(user: dict) -> int:
     # 2. Keep Gmail push going
     _renew_watch(user, gmail_token)
 
-    # 3. New Grab receipts, then new emails for each source with a wallet mapped to
+    # 3. New receipts, then new emails for each source with a wallet mapped to
     #    a YNAB account ("Don't import" ones are off), each with the wallet it's for
     new_receipts = receipts.find_new_receipts(user, gmail_token)
     new_emails = []  # (source, wallet id, mapping, Gmail message ID), oldest first per source
@@ -288,8 +288,10 @@ def process_user(user: dict) -> int:
         store.save_ynab_tokens(user["sub"], ynab_tokens)
         progress = Progress(
             user["sub"],
-            [{"source": receipts.SOURCE_KEY, "wallet_name": "Grab", "account_name": ""}]
-            * len(new_receipts)  # receipts first: each is quick and may hold a statement's row
+            [  # receipts first: each is quick and may hold a statement's row
+                {"source": sender.key, "wallet_name": sender.name, "account_name": ""}
+                for sender, _msg_id in new_receipts
+            ]
             + [
                 _progress_email(user, source, wallet_id, mapping)
                 for source, wallet_id, mapping, _msg_id in new_emails
@@ -297,9 +299,9 @@ def process_user(user: dict) -> int:
             categorize=bool(user.get("categorize") and os.environ.get("GEMINI_API_KEY")),
         )
         try:
-            for msg_id in new_receipts:
+            for sender, msg_id in new_receipts:
                 status = receipts.process_receipt(
-                    user, msg_id, gmail_token, ynab_tokens["access_token"], progress
+                    user, sender, msg_id, gmail_token, ynab_tokens["access_token"], progress
                 )
                 recorded_receipts += status is not None
             for source, wallet_id, mapping, msg_id in new_emails:

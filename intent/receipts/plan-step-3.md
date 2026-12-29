@@ -1,5 +1,5 @@
 # Plan: receipts, step 3, Green GSM (from intent.md 2026-12-29)
-From: [spec.md](spec.md). Status: draft, waiting for approval together with the spec's new order.
+From: [spec.md](spec.md). Status: approved 2026-12-29.
 
 Step 3 reads Green GSM ride receipts from Gmail, as Grab's are read today. Accepted when a receipt goes to the YNAB account its card is mapped to.
 
@@ -8,7 +8,7 @@ Step 3 reads Green GSM ride receipts from Gmail, as Grab's are read today. Accep
 These need the product owner's approval.
 
 1. **Only Green GSM's emails are opened.** 2C2P sends receipts for many merchants. The Gmail search names Green GSM, so another merchant's receipt is never opened. The spec first meant any 2C2P receipt, with unknown merchants waiting for review.
-2. **Green GSM starts off.** It gets its own switch on Receipts, next to Grab's. Emails from before it's turned on aren't imported.
+2. **Green GSM starts off.** It gets its own switch on Receipts, next to Grab's. Emails from before it's turned on aren't imported. (Built: except ones from about the last hour, as for Grab, because each search starts an hour before the last check.)
 3. **It uses the payment methods already in Settings.** A card that Grab uses needs no new setup. A card with no account is recorded with a message, as for Grab.
 4. **One pull request.** Nothing existing moves to another page this time.
 

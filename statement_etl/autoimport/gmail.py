@@ -11,6 +11,7 @@ ph-statement-import - Google OAuth and Gmail REST client, with no Flask session.
     get_message()           - fetch one Gmail message's metadata and MIME payload
     get_pdf_attachment()    - first attachment matching a filename regex, in memory only
     message_text()          - a fetched message's text, e.g. to see which account it's for
+    html_text()             - the same, from its HTML only
     attachment_names()      - a fetched message's attachment filenames
     watch()                 - ask Gmail to notify a Pub/Sub topic when the inbox changes
     stop()                  - stop those notifications
@@ -347,7 +348,24 @@ def message_text(message: dict) -> str:
     texts = text_parts(message)
     if texts["text/plain"]:
         return "\n".join(texts["text/plain"])
-    html = "\n".join(texts["text/html"])
+    return _without_tags(texts["text/html"])
+
+
+def html_text(message: dict) -> str:
+    """The text of a message's text/html parts, with the tags taken out, even if
+    it has text/plain parts too: some senders put HTML in those.
+
+    html_text({"payload": {"mimeType": "text/html", "body": {"data": "PGI-SGk8L2I-"}}}) -> "Hi"
+    """
+    return _without_tags(text_parts(message)["text/html"])
+
+
+def _without_tags(html_parts: list[str]) -> str:
+    """The parts as one line of text.
+
+    ["<b>Hi</b>", "<p>there</p>"] -> "Hi there"
+    """
+    html = "\n".join(html_parts)
     return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html)).strip()
 
 

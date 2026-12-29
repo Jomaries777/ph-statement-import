@@ -972,7 +972,7 @@ def _receipts_on(user: dict, fields: dict) -> bool:
             method_on = any(row["enabled"] for row in fields["payment_methods"].values())
         else:
             method_on = receipts.any_method_on(user)
-        return method_on and receipts.sender_enabled(saved, receipts.SOURCE_KEY)
+        return method_on and any(receipts.sender_enabled(saved, key) for key in receipts.SENDERS)
     except (store.DecryptError, ValueError):
         return False  # unreadable, so no receipt can be imported either
 

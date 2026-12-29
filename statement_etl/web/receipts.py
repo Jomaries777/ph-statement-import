@@ -3,7 +3,7 @@ ph-statement-import - the Receipts page (Blueprint "receipts"): whose receipts
 are read from Gmail, and the ones imported so far. Hosted mode with
 GOOGLE_CLIENT_ID only, like auto-import.
 
-    GET  /receipts             - Grab on or off, and Imported receipts
+    GET  /receipts             - whose receipts are read, and Imported receipts
     GET  /receipts/<msg_id>    - one receipt's email, as text ("Open email")
     POST /api/receipts/senders - turn a sender on or off
     GET  /api/receipts/details - payee, date and amount of the listed receipts
@@ -52,9 +52,9 @@ def _list_receipts(user: dict) -> list[dict]:
 def _format_receipt(run: dict) -> dict:
     """One receipt's run as the page shows it, before YNAB's details.
 
-    {"msg_id": "18c2f0a1b2", "wallet_name": "Grab · GCash", "account_name": "GCash",
-     "status": "ok", "ynab_transaction_id": "t1", ...}
-    -> {"msg_id": "18c2f0a1b2", "paid_with": "GCash", "account": "GCash",
+    {"msg_id": "18c2f0a1b2", "source": "grab", "wallet_name": "Grab · GCash",
+     "account_name": "GCash", "status": "ok", "ynab_transaction_id": "t1", ...}
+    -> {"msg_id": "18c2f0a1b2", "sender": "Grab", "paid_with": "GCash", "account": "GCash",
         "in_ynab": True, "badge_kind": "ok", "badge_text": "✓ Imported", ...}
     """
     status = run.get("status", "")
@@ -64,6 +64,7 @@ def _format_receipt(run: dict) -> dict:
         note = " ".join(filter(None, [note, f"Not categorized: {run['categorize_error']}"]))
     return {
         "msg_id": run["msg_id"],
+        "sender": receipts.SENDERS[run["source"]].name,
         "received": auto_import.format_time(run.get("received_at") or run.get("ran_at")),
         "paid_with": (run.get("wallet_name") or "").partition(" · ")[2],
         "account": run.get("account_name") or "",
@@ -83,15 +84,18 @@ def page():
     """
     user = auto_import.signed_in_user() or {}
     set_up = auto_import.is_set_up(user)
+    switches = receipts.saved_senders(user)
     try:
-        grab_on = receipts.sender_enabled(user, receipts.SOURCE_KEY)
         has_payment_method = receipts.any_method_on(user)
     except (store.DecryptError, ValueError):
-        grab_on = has_payment_method = False
+        has_payment_method = False
     return render_template(
         "receipts.html",
         set_up=set_up,
-        grab_on=grab_on,
+        senders=[
+            {"key": s.key, "name": s.name, "about": s.about, "on": switches.get(s.key) is True}
+            for s in receipts.SENDERS.values()
+        ],
         has_payment_method=has_payment_method,
         max_receipts=MAX_RECEIPTS,
         receipts=[_format_receipt(run) for run in _list_receipts(user)] if set_up else [],
@@ -111,9 +115,8 @@ def email(msg_id):
     if error:
         body, status = error
         return _email_page(status, error=body.get_json()["error"])
-    if not MSG_ID_RE.fullmatch(msg_id) or not store.run_exists(
-        user["sub"], msg_id, receipts.SOURCE_KEY
-    ):
+    sender = _sender_of(user, msg_id)
+    if sender is None:
         return _email_page(404, error="This isn't one of your imported receipts.")
     try:
         token = gmail.refresh_access_token(store.decrypt(user["gmail_refresh_token"]))
@@ -135,7 +138,17 @@ def email(msg_id):
         return _email_page(500, error="This email couldn't be shown.")
     if not lines:
         return _email_page(200, error="This email has no text to show.")
-    return _email_page(200, lines=lines)
+    return _email_page(200, lines=lines, sender=sender.name)
+
+
+def _sender_of(user: dict, msg_id: str) -> receipts.Sender | None:
+    """Who sent this receipt, or None if it isn't in the user's run log as one."""
+    if not MSG_ID_RE.fullmatch(msg_id):
+        return None
+    for sender in receipts.SENDERS.values():
+        if store.run_exists(user["sub"], msg_id, sender.key):
+            return sender
+    return None
 
 
 def _email_page(status: int, **context):
@@ -163,13 +176,14 @@ def save_senders():
     if not auto_import.is_set_up(user):
         return error_response("Finish Settings first.", 400)
     body = request.get_json(silent=True)
-    if not isinstance(body, dict) or not isinstance(body.get(receipts.SOURCE_KEY), bool):
+    if (
+        not isinstance(body, dict)
+        or not body
+        or not all(key in receipts.SENDERS and isinstance(on, bool) for key, on in body.items())
+    ):
         return error_response("Expected a sender to turn on or off.", 400)
 
-    senders = {
-        **(user.get("receipt_senders") or {}),
-        receipts.SOURCE_KEY: body[receipts.SOURCE_KEY],
-    }
+    senders = {**receipts.saved_senders(user), **body}
     auto_import.save_and_switch(user, receipt_senders=senders)
     return jsonify({"saved": True})
 
@@ -228,7 +242,7 @@ def _plan_transactions(plan_id: str, since: date, token: str) -> dict:
 def _format_details(transaction) -> dict | None:
     """A YNAB transaction -> what the page shows; None stays None (it was deleted).
 
-    Receipts are in pesos only (parsers/grab.py refuses others). Money in,
+    Receipts are in pesos only (the parsers refuse others). Money in,
     e.g. one the user turned into a refund, gets a plus sign.
     """
     if transaction is None:
