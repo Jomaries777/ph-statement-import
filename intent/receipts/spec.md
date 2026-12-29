@@ -162,7 +162,12 @@ On a test account in a spare YNAB plan, through the API:
 - **The memo stays blank.** YNAB doesn't copy the statement's memo. A receipt that has a memo keeps its own.
 - The statement row isn't listed in the account any more, so its `import_id` can't be seen there. YNAB's response to the import does list both IDs, eight for four rows.
 
-Still to check: that sending the same statement again adds nothing (its rows can no longer be found by `import_id`, which is how `find_already_imported()` looks), and that the receipt's ID survives approving the match.
+After approving the matches in YNAB:
+
+- The transaction keeps the receipt's ID, date, payee and blank memo, and now has the statement row's `import_id`.
+- Sending the same statement rows again added nothing: YNAB skipped all four.
+
+Not tested: sending the statement again **before** the matches are approved. Then the `import_id` isn't visible in the account, so `find_already_imported()` would count those rows as new in its message. This is the same today for receipts with a memo.
 
 ## Out of scope
 
