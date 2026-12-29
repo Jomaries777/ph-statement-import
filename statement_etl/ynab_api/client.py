@@ -6,6 +6,8 @@ Reusable for every e-wallet / bank, after parsing and converting:
                               already has (same import_id on the account);
                               YNAB skips them, so only the rest are added
     import_transactions()  - create the transactions in YNAB
+    transactions_since()   - a plan's transactions by ID, to show what became of
+                             the imported receipts
     check_ending_balance() - after the upload, compare the YNAB account balance
                              (as of the statement's last day) with the
                              statement's ending balance (a warning only; any
@@ -115,6 +117,26 @@ def import_transactions(transactions, account_id, plan_id, access_token=None):
         api_response = api_instance.create_transaction(plan_id, data)
 
     return api_response.data
+
+
+def transactions_since(since, plan_id, access_token=None):
+    """Every transaction in the plan dated `since` or later, in all its accounts.
+
+    One request, however many accounts, for finding receipts by their ID even
+    after one was moved to another account. Deleted ones are left out.
+
+    transactions_since(date(2026, 12, 1), "plan-id")
+    -> {"transaction-id": <ynab.TransactionDetail>, ...}
+
+    Raises ynab.ApiException if YNAB rejects the request.
+    """
+    with ynab_client(access_token) as api_client:
+        found = (
+            ynab.TransactionsApi(api_client)
+            .get_transactions(plan_id, since_date=since)
+            .data.transactions
+        )
+    return {str(t.id): t for t in found if not t.deleted}
 
 
 def check_ending_balance(

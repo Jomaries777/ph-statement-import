@@ -64,9 +64,12 @@ def _payment_rows(user: dict) -> dict:
     }
 
 
-def _wallets_on(user: dict) -> bool:
-    """Does at least one wallet on /auto-import go to a YNAB account?"""
-    return any(m.get("enabled") for m in (user.get("mappings") or {}).values())
+def _grab_on(user: dict) -> bool:
+    """Is Grab turned on, on /receipts? No if its settings can't be read."""
+    try:
+        return receipts.sender_enabled(user, receipts.SOURCE_KEY)
+    except (store.DecryptError, ValueError):
+        return False
 
 
 @blueprint.get("/settings")
@@ -84,10 +87,11 @@ def page():
         has_stored_data=bool(user),
         has_saved_ynab=bool(user.get("ynab_refresh_token")),
         saved=request.args.get("saved") == "1",
-        wallets_on=_wallets_on(user),
+        wallets_on=auto_import.wallets_on(user),
         plan_id=user.get("plan_id", ""),
         plan_name=user.get("plan_name", ""),
         payment_methods=_payment_rows(user),
+        grab_on=_grab_on(user),
         max_cards=MAX_CARDS,
         categorize_available=config.CATEGORIZE_AVAILABLE,
         categorize=bool(user.get("categorize")),
@@ -194,15 +198,15 @@ def save():
         "plan_id": plan_id,
         "plan_name": str(body.get("plan_name") or "").strip() or plan_id,
         "payment_methods": payment_methods,
-        # Grab has no switch of its own yet: a method that's on turns it on
-        "receipt_senders": {
-            receipts.SOURCE_KEY: any(row["enabled"] for row in payment_methods.values())
-        },
+        # Turned on and off on /receipts. Written here too because a record from
+        # when Grab was the only sender has no switch, just the mappings that
+        # this save replaces.
+        "receipt_senders": user.get("receipt_senders") or {receipts.SOURCE_KEY: _grab_on(user)},
         # Gemini categorizes what each import creates; only where the server can
         "categorize": config.CATEGORIZE_AVAILABLE and body.get("categorize") is True,
     }
     if user.get("plan_id") not in (None, "", plan_id):
-        if _wallets_on(user) and body.get("confirm_plan_change") is not True:
+        if auto_import.wallets_on(user) and body.get("confirm_plan_change") is not True:
             return error_response(
                 "Changing the YNAB plan clears the account of every wallet on Auto-import,"
                 " because accounts belong to a plan. Statements aren't imported until you"

@@ -92,16 +92,20 @@ class FakeSnapshot:
 
 
 class FakeQuery:
-    """A collection, or a query on one: where("==" or ">"), order_by(), limit()."""
+    """A collection, or a query on one: where("==" or ">"), order_by(), limit(), start_after()."""
 
     OPERATORS = {"==": operator.eq, ">": operator.gt}
 
-    def __init__(self, db, path, filters=(), order=None, count=None):
+    def __init__(self, db, path, filters=(), order=None, count=None, start=None):
         self.db = db
         self.path = path
         self.filters = filters
         self.order = order
         self.count = count
+        self.start = start
+
+    def start_after(self, snapshot):
+        return FakeQuery(self.db, self.path, self.filters, self.order, self.count, snapshot.id)
 
     def document(self, id):
         return FakeDocument(self.db, f"{self.path}/{id}")
@@ -134,6 +138,9 @@ class FakeQuery:
             field, direction = self.order
             reverse = direction == firestore.Query.DESCENDING
             snapshots.sort(key=lambda snapshot: snapshot.fields[field], reverse=reverse)
+        if self.start:
+            position = next(n for n, s in enumerate(snapshots) if s.id == self.start)
+            snapshots = snapshots[position + 1 :]
         return snapshots[: self.count]
 
 
@@ -280,8 +287,27 @@ class RunTest(StoreTestCase):
                 clock.now.return_value = ran_at
                 store.write_run(SUB, f"msg-{number}", "gcash", status="ok")
         runs = store.list_runs(SUB, limit=2)
-        self.assertEqual(runs[0], {"status": "ok", "source": "gcash", "ran_at": times[2]})
+        self.assertEqual(
+            runs[0], {"status": "ok", "source": "gcash", "ran_at": times[2], "msg_id": "msg-2"}
+        )
         self.assertEqual(runs[1]["ran_at"], times[1])
+
+    def test_list_runs_looks_further_back_for_the_wanted_ones(self):
+        start = datetime(2026, 10, 1, tzinfo=UTC)
+        with mock.patch.object(store, "datetime") as clock:
+            for n in range(12):  # a receipt, then 3 statements, three times
+                clock.now.return_value = start + timedelta(minutes=n)
+                store.write_run(SUB, f"msg-{n}", "gcash" if n % 4 else "grab", status="ok")
+
+        def receipts(limit):
+            runs = store.list_runs(SUB, limit, wanted=lambda run: run["source"] == "grab")
+            return [run["msg_id"] for run in runs]
+
+        self.assertEqual(receipts(2), ["msg-8", "msg-4"])
+        self.assertEqual(receipts(3), ["msg-8", "msg-4", "msg-0"])
+        self.assertEqual(receipts(5), ["msg-8", "msg-4", "msg-0"])  # there are no more
+        with mock.patch.object(store, "MAX_RUNS_READ", 6):  # doesn't read every run ever made
+            self.assertEqual(receipts(2), ["msg-8"])
 
     def test_cleared_runs_are_hidden_but_still_count_as_imported(self):
         times = [datetime(2026, 10, 1, tzinfo=UTC) + timedelta(minutes=n) for n in range(3)]

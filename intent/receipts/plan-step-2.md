@@ -61,6 +61,13 @@ Also settled while building 2b:
 | `statement_etl/web/auto_import.py` | Recent imports leaves receipts out |
 | `statement_etl/web/templates/privacy.html` | Payee, date and amount are read from YNAB to show them, and not stored |
 
+Also settled while building 2c:
+
+- Grab's switch is only on Receipts. Saving Settings used to turn Grab on with the first payment method; now it leaves the switch alone and links to Receipts.
+- The auto-import page is "On" when a wallet is on. With only receipts on, it shows the wallets to choose from.
+- The import running now is shown for statements only, like Recent imports.
+- `list_runs()` reads a page at a time, up to 200 runs, because Recent imports refreshes on its own.
+
 `docs/getting-started.md` and `docs/architecture.md` change with each part they describe.
 
 ## How the main parts work

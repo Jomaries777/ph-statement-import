@@ -60,7 +60,9 @@
       created / skipped counts, and a short result message) so an email is never imported twice.
       For a Grab receipt, the entry also has how it was paid (for a card, its last 4 digits) and
       the IDs of the YNAB transaction and plan it went to — never the amount, the booking number,
-      or what you bought.</li>
+      or what you bought. To list your
+      imported receipts, the app reads their payee, date and amount from YNAB each time you open
+      the Receipts page, and doesn't store them.</li>
     <li><strong>Inbox notifications:</strong> So a statement is imported within seconds, Google
       notifies the app (through Google Cloud Pub/Sub) whenever your inbox changes. A notification
       holds only your email address and a change number, never an email's content; the app then

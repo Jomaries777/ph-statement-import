@@ -29,7 +29,7 @@ Entry points sit on top of the pipeline:
 
 ## Auto-import flow (hosted mode)
 
-When both `PUBLIC_URL` and `GOOGLE_CLIENT_ID` are set, `web/app.py` registers `web/auto_import.py` and `web/settings.py`:
+When both `PUBLIC_URL` and `GOOGLE_CLIENT_ID` are set, `web/app.py` registers `web/auto_import.py`, `web/receipts.py` and `web/settings.py`:
 
 1. **Opt-in setup (`/settings`, then `/auto-import`):** An allowlisted Google user (`ALLOWED_GOOGLE_EMAILS` in `APP_CONFIG`) connects read-only Gmail (`/google/login` → `/google/callback`), connects YNAB via OAuth, chooses the plan and the YNAB account of each payment method (for receipts) on `/settings`. On `/auto-import` they map each wallet (an account at a source with `Source.email_query`: `gcash`, `gcash-2`, …) to a distinct YNAB account, and enter that wallet's `Source.password_inputs` once. A source with `Source.account_input` (GCash: the first 7 digits of the mobile number) can have several wallets; the runner sends each email to the one `Source.email_account()` names, and records "⚠ No account" when none matches. Each page saves only its own fields (`POST /api/settings`, `POST /api/auto-import`), so neither erases the other's; background checks are on while any wallet or receipt sender is (`save_and_switch()`), and turning the last one off stops Gmail push. Changing the plan clears the wallets' accounts, after the page asks. On either save, the app refreshes the single-use YNAB refresh token once via `ynab_oauth.refresh()`, stores the rotated refresh token encrypted in Firestore, and drops `refresh_token` from the browser session (keeping only the short-lived access token) so the browser and background runner never race on the same token.
 2. **Encryption before Firestore (`autoimport/store.py`):** Refresh tokens and password inputs are encrypted in the app with `MultiFernet` (`ENCRYPTION_KEYS`, newest key first) before being written to `auto_import_users/{google_sub}`.
@@ -39,6 +39,8 @@ When both `PUBLIC_URL` and `GOOGLE_CLIENT_ID` are set, `web/app.py` registers `w
 6. **Clear the run log (`POST /api/auto-import/runs/clear`):** Sets `runs_cleared_at` on the user's document; the page lists only runs after it. The runs stay stored, because `store.run_exists()` uses them to skip emails already imported.
 7. **Progress (`GET /auto-import/runs`):** While a run imports, `runner.Progress` keeps the email list, the current step and the row count in the user's `progress` field (written only when the step changes; cleared when the run ends, even if it raised). Steps come from `pipeline.parse_statement()` / `import_statement()` through their `on_step` callback. The page re-fetches the Recent imports card (`templates/auto_import_runs.html`) every 3 s while an import runs and every 30 s otherwise, only while the tab is visible. Progress not updated for 2 minutes is shown as stopped. Each run records the step it ended on and how long it took.
 8. **Delete (`POST /api/auto-import/delete`):** Removes the user's Firestore document and `runs` subcollection, stops Gmail push via `gmail.stop()`, revokes the Google token via `gmail.revoke()`, and clears the Google keys from the Flask session.
+
+9. **Receipts (`/receipts`):** `POST /api/receipts/senders` turns Grab on or off. The page lists the receipt runs with a Gmail link made from the message ID, then asks `GET /api/receipts/details` for payee, date and amount: one `transactions_since()` request per YNAB plan, matched on the run's `ynab_transaction_id` and never stored. Recent imports on `/auto-import` leaves receipts out; both lists use `store.list_runs(wanted=...)`, which looks through at most the newest 200 runs, so no Firestore index is needed.
 
 ## Local and hosted mode
 
@@ -52,8 +54,8 @@ One setting, `PUBLIC_URL`, picks the mode. Empty (the default) is **local mode**
 | The OS secure store is never read or written | `ynab_auth.py` `get_token()` and `oauth_logout()`; `upload.py` `/api/status`; `app.py` `main()` |
 | The page shows only **Connect with YNAB login** | `templates/index.html` (`token_allowed`), `static/app.js` |
 | Session cookie is `Secure`, `HttpOnly`, `SameSite=Lax`; `ProxyFix` trusts Cloud Run's one proxy hop | `app.py` |
-| Rate limits: `/api/parse` 10 per minute, `/oauth/*` 20 per minute, `/google/*`, `/api/auto-import*` and `/api/settings` 20 per minute, per client IP; a 429 JSON error | `limits.py`; the decorators in `upload.py`, `ynab_auth.py`, `auto_import.py` and `settings.py`; the 429 handler in `app.py` |
-| Gmail auto-import routes (`/auto-import`, `/settings`, `/google/*`, `/api/auto-import*`, `/api/settings`, `/tasks/*`) exist only when `GOOGLE_CLIENT_ID` is also set (which requires `GOOGLE_CLIENT_SECRET`, `ENCRYPTION_KEYS` and `ALLOWED_GOOGLE_EMAILS`) | `config.py` `load_hosted_config()`; `app.py`; `auto_import.py` |
+| Rate limits: `/api/parse` 10 per minute, `/oauth/*` 20 per minute, `/google/*`, `/api/auto-import*`, `/api/receipts*` and `/api/settings` 20 per minute, per client IP; a 429 JSON error | `limits.py`; the decorators in `upload.py`, `ynab_auth.py`, `auto_import.py`, `receipts.py` and `settings.py`; the 429 handler in `app.py` |
+| Gmail auto-import routes (`/auto-import`, `/receipts`, `/settings`, `/google/*`, `/api/auto-import*`, `/api/receipts*`, `/api/settings`, `/tasks/*`) exist only when `GOOGLE_CLIENT_ID` is also set (which requires `GOOGLE_CLIENT_SECRET`, `ENCRYPTION_KEYS` and `ALLOWED_GOOGLE_EMAILS`) | `config.py` `load_hosted_config()`; `app.py`; `auto_import.py` |
 | A browser's state is dropped after 30 minutes idle (`IDLE_SECONDS`) | `state.py` `session_state()` and `drop_idle_states()`, run before each request (`app.py`) |
 | The parsed statement is dropped after a successful upload | `upload.py` `api_upload()` |
 
@@ -101,6 +103,7 @@ In hosted mode on Google Cloud (`us-west1`, sized to stay inside the monthly fre
 | `statement_etl/web/upload.py` | Blueprint `upload`: the page, `/api/status`, `/api/parse`, plans and accounts, the starting balance check, and `/api/upload` |
 | `statement_etl/web/ynab_auth.py` | Blueprint `ynab_auth`: `/oauth/*` and `/api/token`; `get_token()` and `ynab_call()`, which every YNAB call from the page goes through |
 | `statement_etl/web/auto_import.py` | Blueprint `auto_import`: `/auto-import`, `/google/*` sign-in + invite check, `/api/auto-import*` save/test/delete (with single-use YNAB refresh token rotation), and the OIDC-verified task routes `/tasks/poll-gmail` and `/tasks/gmail-push` |
+| `statement_etl/web/receipts.py` | Blueprint `receipts`: `/receipts`, `POST /api/receipts/senders` and `GET /api/receipts/details`. Grab on or off, and the imported receipts (hosted, with auto-import) |
 | `statement_etl/web/settings.py` | Blueprint `settings`: `/settings` and `POST /api/settings`. The YNAB plan, payment methods and Gemini, shared by statements and receipts (hosted, with auto-import) |
 | `statement_etl/web/transfer_rules.py` | Blueprint `transfer_rules`: `/transfer-rules` and `POST /api/transfer-rules`. Lists the plan's open YNAB accounts for each rule's two banks, and checks a save against them. Locally, rules go in `local_settings.py`; hosted (only with auto-import, as it needs Google sign-in), on the Google user's Firestore record |
 | `statement_etl/web/ynab_oauth.py` | YNAB OAuth token exchange and refresh, with no Flask session (so a background job can use it) |
@@ -108,10 +111,10 @@ In hosted mode on Google Cloud (`us-west1`, sized to stay inside the monthly fre
 | `statement_etl/web/limits.py` | The Flask-Limiter `limiter` and the rate limits (hosted mode only) |
 | `statement_etl/web/config.py` | `PORT`, the OAuth `REDIRECT_URI` and `HOSTED` (hosted mode); loads `.env` and, in hosted mode, `APP_CONFIG` |
 | `statement_etl/web/token_store.py` | Saving and deleting the YNAB personal access token in the OS secure store via `keyring` |
-| `statement_etl/web/templates/index.html`, `auto_import.html`, `settings.html` | The manual 4-step import page, the hosted auto-import wallets / run-log page, and the hosted Settings page |
+| `statement_etl/web/templates/index.html`, `auto_import.html`, `receipts.html`, `settings.html` | The manual 4-step import page, the hosted auto-import wallets / run-log page, and the hosted Receipts and Settings pages |
 | `statement_etl/web/templates/nav.html` | The menu every page includes; it lists only what the mode has |
 | `statement_etl/web/templates/privacy.html`, `terms.html`, `footer.html` | The privacy policy (also the RA 10173 privacy notice and Google Limited Use disclosure) and terms, served by `app.py`; the footer every page includes |
-| `statement_etl/web/static/app.css`, `app.js`, `auto_import.js`, `settings.js`, `ynab_connect.js` | Shared styles and page scripts; `ynab_connect.js` has the YNAB connection and account lists that `/settings` and `/auto-import` share (no inline code, so a strict Content-Security-Policy works) |
+| `statement_etl/web/static/app.css`, `app.js`, `auto_import.js`, `receipts.js`, `settings.js`, `ynab_connect.js` | Shared styles and page scripts; `ynab_connect.js` has the YNAB connection and account lists that `/settings`, `/receipts` and `/auto-import` share (no inline code, so a strict Content-Security-Policy works) |
 
 ## Design and roadmap
 

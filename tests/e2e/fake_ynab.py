@@ -261,6 +261,19 @@ class _TransactionsApi(_Api):
         since = since_date or date.today() - timedelta(days=365)
         return _response(transactions=[t for t in account["transactions"] if t.var_date >= since])
 
+    def get_transactions(self, plan_id, since_date=None, **kwargs):
+        """Like YNAB: every account's, and without since_date only the last year."""
+        self.ynab._check(self.api_client, "get_transactions", plan_id, since_date)
+        if str(plan_id) != PLAN_ID:
+            raise _not_found()
+        since = since_date or date.today() - timedelta(days=365)
+        found = []
+        for account_id, account in self.ynab.accounts.items():
+            for t in self.ynab.transactions(account_id):
+                if t.var_date >= since:
+                    found.append(SimpleNamespace(**vars(t), account_name=account["name"]))
+        return _response(transactions=found)
+
     def create_transaction(self, plan_id, data):
         """Create data.transactions (a PostTransactionsWrapper). Like YNAB, an
         import_id the account already has is skipped and reported in

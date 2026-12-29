@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Receipts · Statement → YNAB Import</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+{% set nav = "receipts" %}{% include "nav.html" %}
+<main class="narrow">
+  <header>
+    <h1>Receipts from Gmail</h1>
+  </header>
+  {%- if not set_up %}
+  <section id="card-set-up" class="card">
+    <h2>Set up Gmail and YNAB first</h2>
+    <p>When a Grab receipt arrives by email, it's added to YNAB <strong>unapproved</strong>, in the
+      account that paid for it. Connect Gmail and YNAB and choose your payment methods in Settings,
+      then come back to turn it on. Invite only.</p>
+    <div class="actions">
+      <a class="btn-link" href="/settings">Go to Settings</a>
+    </div>
+  </section>
+  {%- else %}
+
+  <section id="card-senders" class="card">
+    <h2>Read receipts from</h2>
+    <div class="actions spaced-between no-margin">
+      <span class="status-line no-margin">
+        <span class="dot{% if grab_on %} on{% endif %}"></span>
+        <strong>Grab</strong>
+        <span class="muted">{{ "On" if grab_on else "Off" }} · rides and food</span>
+      </span>
+      <button id="grab-btn" type="button" data-turn-on="{{ 'false' if grab_on else 'true' }}"
+              {%- if grab_on %} class="secondary"{% endif %}>{{ "Turn off" if grab_on else "Turn on" }} Grab</button>
+    </div>
+    {%- if not has_payment_method %}
+    <div class="msg warn">No receipts are read until a payment method has a YNAB account.
+      <a href="/settings">Choose one in Settings</a></div>
+    {%- else %}
+    <p class="small-note muted">Each receipt goes to the YNAB account of what paid for it.
+      <a href="/settings">Payment methods</a></p>
+    {%- endif %}
+    <div id="senders-msg" class="msg hidden"></div>
+  </section>
+
+  <section id="card-receipts" class="card">
+    <h2><span>Imported receipts</span><span class="muted">newest {{ max_receipts }}</span></h2>
+    <div id="details-msg" class="msg warn hidden"><span id="details-text"></span>
+      <a href="/settings">Open Settings</a></div>
+    {%- if receipts %}
+    {#- static/receipts.js fills in payee, date and amount from YNAB #}
+    <ul id="receipt-list">
+      {%- for r in receipts %}
+      <li data-msg-id="{{ r.msg_id }}"{% if r.in_ynab %} data-in-ynab{% endif %}>
+        <div class="receipt-row">
+          <strong class="receipt-payee">Grab receipt</strong>
+          <strong class="receipt-amount"></strong>
+        </div>
+        <div class="muted"><span class="receipt-date">Received {{ r.received }}</span>
+          {%- if r.account %} · <span class="receipt-account">{{ r.account }}</span>{% endif %}
+          {%- if r.paid_with %} · paid with {{ r.paid_with }}{% endif %}</div>
+        {%- if r.note %}
+        <div class="small-note">{{ r.note }}</div>
+        {%- endif %}
+        <div class="receipt-row">
+          <span class="badge {{ r.badge_kind }}">{{ r.badge_text }}</span>
+          <a class="receipt-email" href="{{ r.email_link }}" target="_blank" rel="noopener">Open email</a>
+        </div>
+      </li>
+      {%- endfor %}
+    </ul>
+    {%- else %}
+    <p class="muted no-margin">No receipts yet. A new one shows here within 15 minutes of its email.</p>
+    {%- endif %}
+  </section>
+  {%- endif %}
+</main>
+{% include "footer.html" %}
+
+<script src="/static/ynab_connect.js"></script>
+<script src="/static/receipts.js"></script>
+</body>
+</html>

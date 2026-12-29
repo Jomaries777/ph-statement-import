@@ -128,9 +128,13 @@ Then open http://localhost:5050.
 
 ## Grab receipts (hosted auto-import)
 
-This part is for the hosted site's **Settings** page, not the app on your computer. Besides statements, it can import your Grab e-receipts, one YNAB transaction per receipt.
+This part is for the hosted site's **Receipts** page, not the app on your computer. Besides statements, it can import your Grab e-receipts, one YNAB transaction per receipt.
 
-**What to map.** In **Settings**, under **Payment methods**, choose a YNAB account for each way you pay Grab: **GCash**, **GrabPay Wallet**, and each card (click **+ Add a card** and enter its last 4 digits). Leave a row on "Don't import" to skip that payment method. Each receipt goes to the account that paid for it. A receipt paid some other way, or with a card you haven't added, shows in Recent imports as "No account", and nothing is sent to YNAB. That receipt isn't tried again once you map the card: map it for future receipts, and enter that one in YNAB yourself.
+**What to map.** In **Settings**, under **Payment methods**, choose a YNAB account for each way you pay Grab: **GCash**, **GrabPay Wallet**, and each card (click **+ Add a card** and enter its last 4 digits). Leave a row on "Don't import" to skip that payment method. Each receipt goes to the account that paid for it. A receipt paid some other way, or with a card you haven't added, shows in **Receipts** as "No account", and nothing is sent to YNAB. That receipt isn't tried again once you map the card: map it for future receipts, and enter that one in YNAB yourself.
+
+**Turning it on.** In **Receipts**, click **Turn on Grab**. Receipts from before that aren't imported. Turning it off keeps your payment methods.
+
+**Imported receipts.** The same page lists your newest receipts (up to 50, among your last 200 imports) with their status and an **Open email** link. Payee, date and amount are read from YNAB when you open the page, so they show what's there now, also after you edit or move one. "Not in YNAB any more" means it was deleted there. Receipts imported before December 29, 2026 show only their status, account and link. **Clear** on Recent imports doesn't empty this list.
 
 **How it meets your statement.** A GCash or card receipt arrives in YNAB first, **uncleared**. When your GCash or bank statement is imported later, YNAB sees the same charge (same account, same amount, a date within 10 days) and merges it with the receipt, so you keep one transaction, not two. GrabPay Wallet receipts are **cleared** right away, because no statement will ever confirm them. So map GrabPay Wallet to an account of its own: in an account that also gets statements, no statement row matches a GrabPay receipt, and that statement shows a balance warning.
 

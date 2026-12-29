@@ -22,7 +22,8 @@ starts it. The other routes are in blueprints, one per job:
     upload.py      - the page, parsing, plans / accounts, balance checks, upload
     ynab_auth.py   - connecting to YNAB: personal access token or OAuth login
     auto_import.py - Gmail auto-import (hosted mode with GOOGLE_CLIENT_ID only)
-    settings.py - Gmail, YNAB, the plan and payment methods (same condition)
+    receipts.py    - whose receipts are read, and the imported ones (same condition)
+    settings.py    - Gmail, YNAB, the plan and payment methods (same condition)
     transfer_rules.py - which rows are transfers between your wallets (locally,
                      and in hosted mode with auto-import: rules need Google sign-in)
 and their helpers:
@@ -74,7 +75,15 @@ import sys
 from flask import Flask, render_template
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from statement_etl.web import auto_import, settings, token_store, transfer_rules, upload, ynab_auth
+from statement_etl.web import (
+    auto_import,
+    receipts,
+    settings,
+    token_store,
+    transfer_rules,
+    upload,
+    ynab_auth,
+)
 from statement_etl.web.config import (
     AUTO_IMPORT,
     CATEGORIZE_AVAILABLE,
@@ -123,6 +132,7 @@ app.register_blueprint(upload.blueprint)
 app.register_blueprint(ynab_auth.blueprint)
 if AUTO_IMPORT:
     app.register_blueprint(auto_import.blueprint)
+    app.register_blueprint(receipts.blueprint)
     app.register_blueprint(settings.blueprint)
 if TRANSFER_RULES:
     app.register_blueprint(transfer_rules.blueprint)
