@@ -166,6 +166,8 @@ flowchart LR
   app --> up["web/upload.py<br/>page + /api/*"]
   app --> auth["web/ynab_auth.py<br/>YNAB OAuth, token for each call"]
   app --> ai["web/auto_import.py<br/>/auto-import, /google/*,<br/>/tasks/poll-gmail"]
+  app --> se["web/settings.py<br/>/settings"]
+  se --> ai
   up --> st["web/state.py<br/>STORE, idle expiry"]
   up --> auth
   auth --> st
@@ -274,13 +276,15 @@ flowchart LR
   PM --> IS["pipeline.import_statement()"]
   PM --> WR["store.write_run(status)"]
 
-  subgraph page["Settings page · web/auto_import.py"]
-    S1["GET /auto-import"]
-    S2["POST /api/auto-import<br/>save plan + wallet → account"]
+  subgraph page["Settings and auto-import pages · web/settings.py, web/auto_import.py"]
+    S1["GET /settings, GET /auto-import"]
+    S0["POST /api/settings<br/>save plan + payment method → account"]
+    S2["POST /api/auto-import<br/>save wallet → account"]
     S3["POST /api/auto-import/test"]
     S4["POST /api/auto-import/delete"]
     S5["POST /api/auto-import/ynab-session<br/>Edit mappings"]
   end
+  S0 --> ENC
   S2 --> ENC["store.encrypt(), store.save_user()"]
   S3 --> TP["runner.test_password()"]
   S4 --> DEL["store.delete_user(), gmail.revoke()"]

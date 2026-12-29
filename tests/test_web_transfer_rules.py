@@ -235,13 +235,13 @@ class HostedTransferRulesTest(HostedRulesWebTest):
 
     def test_page_needs_no_auto_import_mappings(self):
         # Signed in with Google only: no Gmail, no mappings (what disabled "+ Add a rule")
-        self.sign_in_google()
+        self.sign_in_google(ynab_refresh_token=None)
         page = self.client.get("/transfer-rules").data
         self.assertIn(b'id="rules-table"', page)
         self.assertIn(b'id="add-rule-btn"', page)
         self.assertIn(b'data-has-saved-ynab="false"', page)
         self.assertEqual(page_data(page, "rules"), [])
-        self.assertIn(b'id="transfer-rules-link"', self.client.get("/auto-import").data)
+        self.assertIn(b'id="transfer-rules-link"', self.client.get("/settings").data)
 
     def test_page_shows_the_saved_rules_and_plan(self):
         self.sign_in_google(

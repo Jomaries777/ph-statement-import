@@ -7,11 +7,11 @@
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
+{% set nav = "" %}{% include "nav.html" %}
 <!-- Checked by YNAB's OAuth app review, and the privacy notice under the
      Philippines Data Privacy Act (RA 10173). Keep it plain, and update
      "Last updated" whenever it changes. -->
 <main class="legal">
-  <p><a href="/">← Back to the app</a></p>
   <h1>Privacy</h1>
   <p class="muted">Last updated: {{ last_updated }}</p>
 
@@ -78,7 +78,7 @@
       a card, with its last 4 digits). They are kept
       until you turn auto-import off.</li>
     <li><strong>Turn off and delete:</strong> Clicking <strong>Turn off and delete my data</strong>
-      on <code>/auto-import</code> deletes your Firestore record and all of its run-log entries at
+      in <code>/settings</code> deletes your Firestore record and all of its run-log entries at
       once, revokes the app's Google token with Google, and signs you out of Google on this app.
       You can also remove access at any time in your Google Account
       (<strong>Security → Third-party access</strong>) and in your YNAB account settings.</li>

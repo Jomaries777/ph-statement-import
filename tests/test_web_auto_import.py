@@ -12,6 +12,7 @@ here is made up.
 """
 
 import base64
+import copy
 import dataclasses
 import json
 import os
@@ -28,7 +29,7 @@ import google.auth.exceptions
 from statement_etl import pipeline, sources
 from statement_etl.autoimport import gmail, receipts, runner
 from statement_etl.web import app as web
-from statement_etl.web import auto_import, config, token_store, ynab_oauth
+from statement_etl.web import auto_import, config, settings, token_store, ynab_oauth
 from statement_etl.web import state as web_state
 from tests.e2e import fake_ynab
 from tests.e2e.fake_server import FakeServer
@@ -79,6 +80,8 @@ AUTO_IMPORT_ROUTES = (
     ("GET", "/google/login"),
     ("GET", "/google/callback"),
     ("POST", "/api/auto-import"),
+    ("GET", "/settings"),
+    ("POST", "/api/settings"),
     ("POST", "/api/auto-import/test"),
     ("POST", "/api/auto-import/delete"),
     ("POST", "/api/auto-import/ynab-session"),
@@ -264,15 +267,21 @@ class AutoImportWebTest(unittest.TestCase):
         email=ALLOWED_EMAIL,
         family_name=FAMILY_NAME,
         enabled=False,
+        plan_id=PLAN_ID,
+        ynab_refresh_token=OLD_YNAB_REFRESH,
         **extra_user_fields,
     ):
+        """Signed in, with Gmail, YNAB and the plan set up; ynab_refresh_token=None: no YNAB."""
+        if ynab_refresh_token:
+            extra_user_fields["ynab_refresh_token"] = ynab_refresh_token
         self.store.save_user(
             sub,
             email=email,
             family_name=family_name,
             gmail_refresh_token=GMAIL_REFRESH_TOKEN,
             enabled=enabled,
-            **extra_user_fields,
+            plan_id=plan_id,
+            **{"plan_name": "Test Plan", **extra_user_fields},
         )
         with self.client.session_transaction() as sess:
             sess["google_sub"] = sub
@@ -284,6 +293,40 @@ class AutoImportWebTest(unittest.TestCase):
 
 
 class PageViewTest(AutoImportWebTest):
+    def test_every_page_has_the_menu_with_its_own_entry_marked(self):
+        entries = {
+            "/": "Manual upload",
+            "/auto-import": "Auto-import",
+            "/settings": "Connections and payment",
+            "/transfer-rules": "Transfer rules",
+            "/privacy": None,
+            "/terms": None,
+        }
+        for signed_in in (False, True):
+            if signed_in:
+                self.sign_in_google()
+            for path, entry in entries.items():
+                with self.subTest(path, signed_in=signed_in):
+                    response = self.client.get(path)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertRegex(response.text, r'<a href="/"[^>]*>Statements</a>')
+                    self.assertIn('href="/settings"', response.text)
+                    marked = re.findall(r'aria-current="page"[^>]*>([^<]+)</a>', response.text)
+                    self.assertEqual(marked, [entry] if entry else [])
+
+    def test_auto_import_points_to_settings_until_set_up(self):
+        def points_to_settings():
+            html = self.client.get("/auto-import").text
+            return "Go to Settings" in html and 'id="mapping-table"' not in html
+
+        self.assertTrue(points_to_settings())  # signed out
+        self.sign_in_google(ynab_refresh_token=None)
+        self.assertTrue(points_to_settings())
+        self.sign_in_google(plan_id="")
+        self.assertTrue(points_to_settings())
+        self.sign_in_google()
+        self.assertFalse(points_to_settings())
+
     def test_main_page_links_to_auto_import_in_hosted_mode(self):
         page = self.client.get("/").data
         self.assertIn(b'id="auto-import-link"', page)
@@ -312,13 +355,15 @@ class PageViewTest(AutoImportWebTest):
         for path, expected_status in (
             ("/auto-import", 200),
             ("/auto-import?not_invited=1", 403),
+            ("/settings", 200),
         ):
             with self.subTest(path=path):
                 response = self.client.get(path)
                 self.assertEqual(response.status_code, expected_status)
                 for header, value in web.SECURITY_HEADERS.items():
                     self.assertEqual(response.headers[header], value)
-                self.assertIn(b'<script src="/static/auto_import.js">', response.data)
+                script = "settings.js" if path == "/settings" else "auto_import.js"
+                self.assertIn(f'<script src="/static/{script}">'.encode(), response.data)
                 self.assertIn(b'<link rel="stylesheet" href="/static/app.css">', response.data)
                 self.assertNotIn(b"<script>", response.data)
                 self.assertNotIn(b"<style", response.data)
@@ -525,7 +570,7 @@ class GoogleSignInTest(AutoImportWebTest):
 
     def test_callback_checks_error_and_state(self):
         err_resp = self.callback({"error": "access_denied"})
-        self.assertEqual(err_resp.headers["Location"], "/auto-import?google_error=access_denied")
+        self.assertEqual(err_resp.headers["Location"], "/settings?google_error=access_denied")
 
         for query, saved_state in (
             ({"code": "c", "state": "wrong"}, "google-state-1"),
@@ -538,7 +583,7 @@ class GoogleSignInTest(AutoImportWebTest):
             ):
                 response = self.callback(query, saved_state)
                 self.assertEqual(
-                    response.headers["Location"], "/auto-import?google_error=state_mismatch"
+                    response.headers["Location"], "/settings?google_error=state_mismatch"
                 )
                 exchange.assert_not_called()
 
@@ -546,7 +591,7 @@ class GoogleSignInTest(AutoImportWebTest):
         with mock.patch.object(gmail, "exchange_code", side_effect=gmail.GmailError("bad code")):
             response = self.callback({"code": "c", "state": "google-state-1"})
         self.assertEqual(
-            response.headers["Location"], "/auto-import?google_error=token_exchange_failed"
+            response.headers["Location"], "/settings?google_error=token_exchange_failed"
         )
         self.assertEqual(self.store.users, {})
 
@@ -564,7 +609,7 @@ class GoogleSignInTest(AutoImportWebTest):
         ):
             response = self.callback({"code": "c", "state": "google-state-1"})
         self.assertEqual(
-            response.headers["Location"], "/auto-import?google_error=missing_refresh_token"
+            response.headers["Location"], "/settings?google_error=missing_refresh_token"
         )
         self.assertEqual(self.store.users, {})
         with self.client.session_transaction() as sess:
@@ -589,7 +634,7 @@ class GoogleSignInTest(AutoImportWebTest):
             ):
                 response = self.callback({"code": "c", "state": "google-state-1"})
                 self.assertEqual(
-                    response.headers["Location"], "/auto-import?google_error=email_not_verified"
+                    response.headers["Location"], "/settings?google_error=email_not_verified"
                 )
                 self.assertEqual(self.store.users, {})
                 with self.client.session_transaction() as sess:
@@ -652,7 +697,7 @@ class GoogleSignInTest(AutoImportWebTest):
         ):
             response = self.callback({"code": "c", "state": "google-state-1"})
 
-        self.assertEqual(response.headers["Location"], "/auto-import")
+        self.assertEqual(response.headers["Location"], "/settings")
         with self.client.session_transaction() as sess:
             self.assertEqual(sess["google_sub"], SUB)
             self.assertNotIn("google_oauth_state", sess)
@@ -685,7 +730,8 @@ class SaveSettingsTest(AutoImportWebTest):
         self.assertEqual(self.post(valid_settings_payload()).status_code, 403)
 
         # Invited Google user, but YNAB not connected
-        self.sign_in_google(email=ALLOWED_EMAIL)
+        self.store.users.clear()
+        self.sign_in_google(email=ALLOWED_EMAIL, ynab_refresh_token=None)
         web_state.STORE.clear()
         no_ynab = self.post(valid_settings_payload())
         self.assertEqual(no_ynab.status_code, 401)
@@ -733,9 +779,12 @@ class SaveSettingsTest(AutoImportWebTest):
         self.connect_ynab_oauth()
         rotated = {"access_token": NEW_YNAB_ACCESS, "refresh_token": NEW_YNAB_REFRESH}
         with mock.patch.object(ynab_oauth, "refresh", return_value=rotated):
-            self.post({**valid_settings_payload(), "categorize": True})
+            self.client.post(
+                "/api/settings",
+                json={"plan_id": PLAN_ID, "payment_methods": {}, "categorize": True},
+            )
         self.assertFalse(self.store.get_user(SUB)["categorize"])
-        self.assertNotIn('id="categorize"', self.client.get("/auto-import").get_data(as_text=True))
+        self.assertNotIn('id="categorize"', self.client.get("/settings").get_data(as_text=True))
 
     def test_rejects_a_date_of_birth_that_is_not_a_date(self):
         self.sign_in_google()
@@ -1025,20 +1074,23 @@ def goalsave_payload(first5="22222", second5="11111", second_enabled=True):
     return payload
 
 
-class GrabPaymentsTest(AutoImportWebTest):
-    """Which YNAB account each way of paying a Grab receipt goes to."""
+class SettingsTest(AutoImportWebTest):
+    """GET /settings and POST /api/settings: the plan, payment methods and Gemini."""
 
     def save(self, payload):
         self.sign_in_google()
         self.connect_ynab_oauth()
         rotated = {"access_token": NEW_YNAB_ACCESS, "refresh_token": NEW_YNAB_REFRESH}
         with mock.patch.object(ynab_oauth, "refresh", return_value=rotated):
-            return self.client.post("/api/auto-import", json=payload)
+            return self.client.post("/api/settings", json=payload)
 
-    def payload(self, grab, **gcash):
-        payload = valid_settings_payload(**gcash)
-        payload["grab_payments"] = grab
-        return payload
+    def payload(self, payment_methods, **fields):
+        return {
+            "plan_id": PLAN_ID,
+            "plan_name": "Test Plan",
+            "payment_methods": payment_methods,
+            **fields,
+        }
 
     def row(self, account_id=OTHER_ACCOUNT_ID, **extra):
         return {"enabled": True, "account_id": account_id, "account_name": "Wallet", **extra}
@@ -1084,9 +1136,9 @@ class GrabPaymentsTest(AutoImportWebTest):
         self.sign_in_google()
         self.store.users[SUB].update(old_grab_payments({"gcash": gcash}))
 
-        with mock.patch.object(auto_import, "render_template", return_value="") as render:
-            self.client.get("/auto-import")
-        shown = render.call_args.kwargs["grab_payments"]
+        with mock.patch.object(settings, "render_template", return_value="") as render:
+            self.client.get("/settings")
+        shown = render.call_args.kwargs["payment_methods"]
         self.assertEqual(shown["gcash"], gcash)
 
         self.assertEqual(self.save(self.payload(shown)).status_code, 200)
@@ -1098,19 +1150,14 @@ class GrabPaymentsTest(AutoImportWebTest):
     def test_page_shows_grab_rows(self):
         self.sign_in_google()
 
-        html = self.client.get("/auto-import").data.decode()
+        html = self.client.get("/settings").data.decode()
 
-        self.assertIn("Grab receipts", html)
-        self.assertIn(
-            "Each Grab receipt goes to the account that paid. "
-            "GCash and card receipts merge with the statement row when it's imported.",
-            " ".join(html.split()),  # the line wraps in the page's source
-        )
+        self.assertIn("Payment methods", html)
         for payment, label in (("gcash", "GCash"), ("grabpay", "GrabPay Wallet")):
-            self.assertRegex(html, rf'<tr[^>]*data-grab="{payment}"')
-            self.assertIn(f'aria-label="YNAB account for Grab {label}"', html)
+            self.assertRegex(html, rf'<tr[^>]*data-payment="{payment}"')
+            self.assertIn(f'aria-label="YNAB account for {label}"', html)
         self.assertIn("+ Add a card", html)
-        self.assertNotIn('data-grab="card"', html.split("<template")[0])  # none saved
+        self.assertNotIn('data-payment="card"', html.split("<template")[0])  # none saved
 
     def test_page_shows_saved_grab_card(self):
         row = {"enabled": True, "account_id": OTHER_ACCOUNT_ID, "account_name": "BPI Visa"}
@@ -1119,23 +1166,11 @@ class GrabPaymentsTest(AutoImportWebTest):
         payload = self.payload({"gcash": self.row(), "cards": [{"last4": "1234", **row}]})
         self.assertEqual(self.save(payload).status_code, 200)
 
-        html = self.client.get("/auto-import").data.decode()
+        html = self.client.get("/settings").data.decode()
 
-        self.assertRegex(html, r'<tr[^>]*data-grab="card"')
+        self.assertRegex(html, r'<tr[^>]*data-payment="card"')
         self.assertIn('value="1234"', html)
         self.assertIn(f'<option value="{OTHER_ACCOUNT_ID}" selected>BPI Visa</option>', html)
-
-    def test_auto_import_is_on_lists_only_the_enabled_grab_rows(self):
-        grab = {"gcash": self.row(), "cards": [self.row(last4="1234", enabled=False)]}
-        self.assertEqual(self.save(self.payload(grab)).status_code, 200)
-        self.store.save_user(SUB, enabled=True)
-
-        html = self.client.get("/auto-import").data.decode()
-        on_card = html[html.index('id="wallets-table"') : html.index('id="edit-btn"')]
-
-        self.assertRegex(on_card, r"Grab · GCash\s*</td>\s*<td><strong>Wallet</strong>")
-        self.assertNotIn("GrabPay", on_card)
-        self.assertNotIn("1234", on_card)
 
     def test_a_grab_run_shows_in_recent_imports(self):
         self.sign_in_google(enabled=True)
@@ -1158,9 +1193,9 @@ class GrabPaymentsTest(AutoImportWebTest):
     def test_page_context_returns_saved_rows_in_the_post_shape(self):
         grab = {"gcash": self.row(), "cards": [self.row(last4="1234")]}
         self.assertEqual(self.save(self.payload(grab)).status_code, 200)
-        with mock.patch.object(auto_import, "render_template", return_value="") as render:
-            self.client.get("/auto-import")
-        shown = render.call_args.kwargs["grab_payments"]
+        with mock.patch.object(settings, "render_template", return_value="") as render:
+            self.client.get("/settings")
+        shown = render.call_args.kwargs["payment_methods"]
         self.assertEqual(shown["gcash"], self.row())
         self.assertEqual(shown["grabpay"], {"enabled": False, "account_id": "", "account_name": ""})
         self.assertEqual(shown["cards"], [self.row(last4="1234")])
@@ -1183,7 +1218,7 @@ class GrabPaymentsTest(AutoImportWebTest):
         self.assertIn("1234", response.get_json()["error"])
 
     def test_too_many_grab_cards(self):
-        cards = [self.row(last4=f"100{n}") for n in range(auto_import.MAX_WALLETS_PER_SOURCE + 1)]
+        cards = [self.row(last4=f"100{n}") for n in range(settings.MAX_CARDS + 1)]
         response = self.save(self.payload({"cards": cards}))
         self.assertEqual(response.status_code, 400)
         self.assertIn("At most", response.get_json()["error"])
@@ -1195,43 +1230,126 @@ class GrabPaymentsTest(AutoImportWebTest):
 
     def test_a_bad_grab_row_rejects_the_whole_save(self):
         self.save(self.payload({"cards": [self.row(last4="12")]}))
-        self.assertIsNone(self.store.get_user(SUB).get("plan_id"))
+        self.assertNotIn("payment_methods", self.store.get_user(SUB))
 
-    def test_grab_only_settings_are_enough(self):
-        payload = {
-            "plan_id": PLAN_ID,
-            "mappings": {"gcash": {"enabled": False}},
-            "grab_payments": {"gcash": self.row()},
-        }
-        self.assertEqual(self.save(payload).status_code, 200)
+    def test_payment_methods_alone_turn_the_checks_on(self):
+        self.assertEqual(self.save(self.payload({"gcash": self.row()})).status_code, 200)
+        self.assertTrue(self.store.get_user(SUB)["enabled"])
 
-    def test_nothing_mapped_names_grab_too(self):
-        payload = {
-            "plan_id": PLAN_ID,
-            "mappings": {"gcash": {"enabled": False}},
-            "grab_payments": {"gcash": {"enabled": False}},
-        }
-        response = self.save(payload)
-        self.assertEqual(response.status_code, 400)
-        self.assertEqual(
-            response.get_json()["error"],
-            "Map at least one e-wallet or Grab payment method to a YNAB account.",
-        )
+    def test_nothing_mapped_saves_the_plan_with_the_checks_off(self):
+        # how someone new starts: Settings first, then the wallets on /auto-import
+        self.sign_in_google(plan_id="")
+        self.assertEqual(self.save(self.payload({}, plan_id=PLAN_ID)).status_code, 200)
+        user = self.store.get_user(SUB)
+        self.assertEqual((user["plan_id"], user["enabled"]), (PLAN_ID, False))
+        self.assertIn(b'id="mapping-table"', self.client.get("/auto-import").data)
 
-    def test_no_grab_payments_keeps_grab_off(self):
-        self.assertEqual(self.save(valid_settings_payload()).status_code, 200)
-        self.assertEqual(receipts.payment_methods(self.store.get_user(SUB)), {})
-
-    def test_turning_grab_off_clears_what_was_saved(self):
-        self.save(self.payload({"gcash": self.row()}))
-        self.assertEqual(self.save(valid_settings_payload()).status_code, 200)
-        self.assertEqual(receipts.payment_methods(self.store.get_user(SUB)), {})
+    def test_needs_the_payment_methods_and_a_plan(self):
+        for payload in ({"plan_id": PLAN_ID}, self.payload({}, plan_id="")):
+            with self.subTest(payload):
+                self.assertEqual(self.save(payload).status_code, 400)
 
     def test_delete_removes_grab_payments(self):
         self.save(self.payload({"gcash": self.row()}))
         with mock.patch.object(gmail, "revoke"):
             self.assertEqual(self.client.post("/api/auto-import/delete").status_code, 200)
         self.assertIsNone(self.store.get_user(SUB))
+
+
+class SeparateSavesTest(AutoImportWebTest):
+    """/settings and /auto-import each save only their own fields."""
+
+    ROTATED = {"access_token": NEW_YNAB_ACCESS, "refresh_token": NEW_YNAB_REFRESH}
+    GCASH = {"enabled": True, "account_id": OTHER_ACCOUNT_ID, "account_name": "Wallet"}
+    OFF = {"gcash": {"enabled": False}}
+
+    def setUp(self):
+        super().setUp()
+        self.sign_in_google()
+        self.connect_ynab_oauth()
+
+    def save_wallets(self, **changes):
+        with mock.patch.object(ynab_oauth, "refresh", return_value=self.ROTATED):
+            return self.client.post(
+                "/api/auto-import", json={**valid_settings_payload(), **changes}
+            )
+
+    def save_settings(self, **changes):
+        payload = {"plan_id": PLAN_ID, "payment_methods": {"gcash": self.GCASH}, **changes}
+        with mock.patch.object(ynab_oauth, "refresh", return_value=self.ROTATED):
+            return self.client.post("/api/settings", json=payload)
+
+    def saved(self):
+        return copy.deepcopy(self.store.users[SUB])
+
+    def test_neither_save_erases_the_others(self):
+        self.assertEqual(self.save_wallets().status_code, 200)
+        wallets = self.saved()
+        self.assertEqual(self.save_settings().status_code, 200)
+        both = self.saved()
+        for field in ("mappings", "password_inputs", "last_checked"):
+            self.assertEqual(both[field], wallets[field])
+
+        self.assertEqual(self.save_wallets(mappings=self.OFF).status_code, 200)
+        after = self.saved()
+        for field in ("payment_methods", "receipt_senders", "plan_name", "categorize"):
+            self.assertEqual(after[field], both[field])
+        self.assertTrue(after["enabled"])  # Grab is still on
+
+    def test_an_old_grab_setup_survives_a_save_of_the_wallets(self):
+        gcash = {"account_id": OTHER_ACCOUNT_ID, "account_name": "Wallet", "enabled": True}
+        self.store.users[SUB].update(old_grab_payments({"gcash": gcash}), enabled=True)
+        self.assertEqual(self.save_wallets(mappings=self.OFF).get_json(), {"enabled": True})
+        self.assertEqual(receipts.payment_methods(self.store.get_user(SUB)), {"gcash": gcash})
+
+    def test_a_page_from_before_settings_changes_nothing(self):
+        before = self.saved()
+        response = self.save_wallets(grab_payments={"gcash": self.GCASH})
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("Reload", response.get_json()["error"])
+        self.assertEqual(self.saved(), before)
+
+    def test_wallets_listed_from_another_plan_are_refused(self):
+        before = self.saved()
+        response = self.save_wallets(plan_id="another-plan")
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("Reload", response.get_json()["error"])
+        self.assertEqual(self.saved(), before)
+
+    def test_turning_the_last_one_off_and_on_again(self):
+        self.save_wallets()
+        old = datetime(2026, 1, 1, tzinfo=UTC)
+        self.store.save_user(SUB, last_checked=old, gmail_watch_expires=datetime.now(UTC))
+
+        with mock.patch.object(auto_import, "_stop_gmail_push") as stop:
+            self.assertEqual(self.save_wallets(mappings=self.OFF).get_json(), {"enabled": False})
+        stop.assert_called_once_with(GMAIL_REFRESH_TOKEN)
+        self.assertEqual(self.store.list_enabled_users(), [])
+        self.assertIsNone(self.store.get_user(SUB)["gmail_watch_expires"])
+
+        # emails that came while it was off aren't imported
+        self.assertEqual(self.save_wallets().get_json(), {"enabled": True})
+        self.assertGreater(self.store.get_user(SUB)["last_checked"], old)
+
+    def test_changing_the_plan_asks_first_then_clears_the_wallets(self):
+        self.save_wallets()
+        before = self.saved()
+
+        response = self.save_settings(plan_id="another-plan")
+        self.assertEqual((response.status_code, response.get_json()["plan_change"]), (409, True))
+        self.assertEqual(self.saved(), before)
+
+        response = self.save_settings(
+            plan_id="another-plan", payment_methods={}, confirm_plan_change=True
+        )
+        self.assertEqual(response.status_code, 200)
+        after = self.saved()
+        self.assertEqual(after["plan_id"], "another-plan")
+        self.assertEqual(
+            {(m["account_id"], m["enabled"]) for m in after["mappings"].values()}, {("", False)}
+        )
+        self.assertEqual(after["password_inputs"], before["password_inputs"])
+        self.assertFalse(after["enabled"])
 
 
 class GoalSaveWalletsTest(AutoImportWebTest):
@@ -1365,22 +1483,22 @@ class CategorizeSettingTest(AutoImportWebTest):
         rotated = {"access_token": NEW_YNAB_ACCESS, "refresh_token": NEW_YNAB_REFRESH}
         with mock.patch.object(ynab_oauth, "refresh", return_value=rotated):
             response = self.client.post(
-                "/api/auto-import", json={**valid_settings_payload(), **payload}
+                "/api/settings", json={"plan_id": PLAN_ID, "payment_methods": {}, **payload}
             )
         self.assertEqual(response.status_code, 200)
         return self.store.get_user(SUB)
 
     def test_saved_when_ticked(self):
         self.assertTrue(self.save(categorize=True)["categorize"])
-        html = self.client.get("/auto-import").get_data(as_text=True)
+        html = self.client.get("/settings").get_data(as_text=True)
         self.assertIn('<input id="categorize" type="checkbox" checked>', html)
-        self.assertIn("With Gemini, after each import", html)
+        self.assertIn("With Gemini, after each import", self.client.get("/auto-import").text)
         self.assertIn("at least 80% sure", html)
 
     def test_off_says_where_to_turn_it_on(self):
         self.save(categorize=False)
         html = self.client.get("/auto-import").get_data(as_text=True)
-        self.assertIn("Off · turn it on in Edit mappings", html)
+        self.assertIn("turn it on in Settings", html)
 
     def test_off_unless_ticked(self):
         for value in (False, "yes", None):
@@ -1594,7 +1712,7 @@ class SavedYnabSessionTest(AutoImportWebTest):
         refresh.assert_not_called()
 
     def test_not_connected_without_a_saved_token_or_when_ynab_rejects_it(self):
-        self.sign_in_google(enabled=True)
+        self.sign_in_google(enabled=True, ynab_refresh_token=None)
         with mock.patch.object(ynab_oauth, "refresh") as refresh:
             self.assertEqual(self.post().get_json(), {"connected": False})
         refresh.assert_not_called()
@@ -2083,11 +2201,16 @@ class LimitsPrivacyAndLoggingTest(AutoImportWebTest):
                 self.client.get("/google/callback?code=c1&state=s1")
 
             self.connect_ynab_oauth()
+            card = {"last4": "1234", "enabled": True, "account_id": "a1", "account_name": "Card"}
             with mock.patch.object(ynab_oauth, "refresh", return_value=rotated):
-                self.assertEqual(
-                    self.client.post("/api/auto-import", json=valid_settings_payload()).status_code,
-                    200,
-                )
+                for path, payload in (
+                    (
+                        "/api/settings",
+                        {"plan_id": PLAN_ID, "payment_methods": {"cards": [card]}},
+                    ),
+                    ("/api/auto-import", valid_settings_payload()),
+                ):
+                    self.assertEqual(self.client.post(path, json=payload).status_code, 200)
 
             # Force the unexpected-PDF-error branch, which logs only the exception class
             with mock.patch.object(
@@ -2162,7 +2285,7 @@ class AutoImportBrowserTest(unittest.TestCase):
         self.context.close()
 
     def sign_in(self):
-        """Google and YNAB sign-in, as the buttons do, back on /auto-import."""
+        """Google and YNAB sign-in, as the buttons do, back on /settings."""
         page = self.page
         # 1. Simulate Google OAuth sign-in via /google/login -> /google/callback
         tokens = {
@@ -2193,7 +2316,7 @@ class AutoImportBrowserTest(unittest.TestCase):
                 wait_until="networkidle",
             )
 
-        # 2. Simulate YNAB OAuth sign-in returning to /auto-import
+        # 2. Simulate YNAB OAuth sign-in returning to /settings
         ynab_tokens = {
             "access_token": fake_ynab.TOKEN,
             "refresh_token": OLD_YNAB_REFRESH,
@@ -2201,7 +2324,7 @@ class AutoImportBrowserTest(unittest.TestCase):
         }
         with mock.patch.object(ynab_oauth, "exchange_token", return_value=ynab_tokens):
             ynab_login = page.request.get(
-                f"{self.server.url}/oauth/login?next=/auto-import", max_redirects=0
+                f"{self.server.url}/oauth/login?next=/settings", max_redirects=0
             )
             ynab_state = urllib.parse.parse_qs(
                 urllib.parse.urlparse(ynab_login.headers["location"]).query
@@ -2210,6 +2333,27 @@ class AutoImportBrowserTest(unittest.TestCase):
                 f"{self.server.url}/oauth/callback?code=yc1&state={ynab_state}",
                 wait_until="networkidle",
             )
+
+    ROTATED = {
+        "access_token": fake_ynab.TOKEN,
+        "refresh_token": NEW_YNAB_REFRESH,
+        "expires_in": 7200,
+    }
+
+    def save(self, path):
+        """Click Save and wait for its answer, with YNAB's token refresh faked.
+
+        A click doesn't navigate, so waiting for "networkidle" would return at
+        once, and the POST could reach the real refresh() and fail.
+        """
+        page = self.page
+        with mock.patch.object(ynab_oauth, "refresh", return_value=self.ROTATED):
+            expect(page.locator("#save-btn")).to_be_enabled()
+            with page.expect_response(
+                lambda r: r.url.endswith(path) and r.request.method == "POST"
+            ) as save:
+                page.click("#save-btn")
+            self.assertEqual(save.value.status, 200)
 
     def test_setup_test_turn_on_and_delete_in_browser(self):
         page = self.page
@@ -2220,13 +2364,44 @@ class AutoImportBrowserTest(unittest.TestCase):
         page.click("#auto-import-link")
         expect(page.locator("h1")).to_have_text("Auto-import from Gmail")
 
+        page.click("text=Go to Settings")
+        expect(page.locator("h1")).to_have_text("Settings")
+        expect(page.locator("#save-btn")).to_be_disabled()
+
         self.sign_in()
         expect(page.locator("#gmail-on-label")).to_contain_text(ALLOWED_EMAIL)
+
+        # 3. Single plan auto-selects. GCash goes to an account, and a card is
+        #    added. A card needs its digits; the cap greys out "+ Add a card"
+        expect(page.locator("#plan")).to_have_value(fake_ynab.PLAN_ID)
+        gcash = page.locator('tr[data-payment="gcash"] .account-select')
+        gcash.select_option(fake_ynab.NEW_ACCOUNT_ID)
+        page.click("#add-card-btn")
+        card = page.locator('tr[data-payment="card"]')
+        expect(card.locator(".account-select")).to_be_enabled()
+        expect(page.locator("#save-msg")).to_contain_text("Card last 4 must be 4 digits.")
+        expect(page.locator("#save-btn")).to_be_disabled()
+        card.locator("input[data-last4]").fill("9876")
+        card.locator(".account-select").select_option(fake_ynab.EXISTING_ACCOUNT_ID)
+        expect(page.locator("#save-msg")).to_be_hidden()
+        for _ in range(settings.MAX_CARDS - 1):
+            page.click("#add-card-btn")
+        expect(page.locator("#add-card-btn")).to_be_disabled()
+        page.locator('tr[data-payment="card"] .remove-card-btn').last.click()
+        expect(page.locator("#add-card-btn")).to_be_enabled()
+        for _ in range(settings.MAX_CARDS - 2):
+            page.locator('tr[data-payment="card"] .remove-card-btn').last.click()
+        expect(page.locator('tr[data-payment="card"]')).to_have_count(1)
+        self.save("/api/settings")
+        expect(page.locator("#page-msg")).to_contain_text("Saved")
+        page.click("text=choose your wallets on Auto-import")
+
+        # Grab alone turned it on, so the wallets are behind "Edit mappings"
+        page.click("#edit-btn")
         last_name_input = page.locator('tr[data-source="gcash"] input[data-input="last_name"]')
         expect(last_name_input).to_have_value(FAMILY_NAME)
 
-        # 3. Single plan auto-selects; pick YNAB account and fill mobile_last4
-        expect(page.locator("#plan")).to_have_value(fake_ynab.PLAN_ID)
+        # 3b. Pick the wallet's YNAB account and fill mobile_last4
         page.select_option('tr[data-wallet="gcash"] .account-select', fake_ynab.EXISTING_ACCOUNT_ID)
         page.fill('tr[data-wallet="gcash"] input[data-input="mobile_last4"]', "1234")
 
@@ -2257,43 +2432,8 @@ class AutoImportBrowserTest(unittest.TestCase):
         second.locator("input[data-account-input]").fill("0918765")
         expect(page.locator("#save-msg")).to_be_hidden()
 
-        # 4c. Grab receipts: GCash goes to an account a wallet already uses, and a
-        #     card is added. A card needs its digits; the cap greys out "+ Add a card"
-        grab_gcash = page.locator('tr[data-grab="gcash"] .account-select')
-        grab_gcash.select_option(fake_ynab.NEW_ACCOUNT_ID)
-        page.click("#add-grab-card-btn")
-        card = page.locator('tr[data-grab="card"]')
-        expect(card.locator(".account-select")).to_be_enabled()
-        expect(page.locator("#save-msg")).to_contain_text("Card last 4 must be 4 digits.")
-        expect(page.locator("#save-btn")).to_be_disabled()
-        card.locator("input[data-grab-last4]").fill("9876")
-        card.locator(".account-select").select_option(fake_ynab.EXISTING_ACCOUNT_ID)
-        expect(page.locator("#save-msg")).to_be_hidden()
-        for _ in range(auto_import.MAX_WALLETS_PER_SOURCE - 1):
-            page.click("#add-grab-card-btn")
-        expect(page.locator("#add-grab-card-btn")).to_be_disabled()
-        page.locator('tr[data-grab="card"] .remove-grab-card-btn').last.click()
-        expect(page.locator("#add-grab-card-btn")).to_be_enabled()
-        for _ in range(auto_import.MAX_WALLETS_PER_SOURCE - 2):
-            page.locator('tr[data-grab="card"] .remove-grab-card-btn').last.click()
-        expect(page.locator('tr[data-grab="card"]')).to_have_count(1)
-
-        # 5. Turn on -> switches to W3 active view
-        rotated = {
-            "access_token": fake_ynab.TOKEN,
-            "refresh_token": NEW_YNAB_REFRESH,
-            "expires_in": 7200,
-        }
-        with mock.patch.object(ynab_oauth, "refresh", return_value=rotated):
-            expect(page.locator("#save-btn")).to_be_enabled()
-            # Wait for the save's response before the mock is undone. A click
-            # doesn't navigate, so waiting for "networkidle" returned at once,
-            # and the POST could reach the real refresh() and fail.
-            with page.expect_response(
-                lambda r: r.url.endswith("/api/auto-import") and r.request.method == "POST"
-            ) as save:
-                page.click("#save-btn")
-            self.assertEqual(save.value.status, 200)
+        # 5. Save -> back to the W3 active view
+        self.save("/api/auto-import")
 
         expect(page.locator("#auto-on-view")).to_be_visible()
         expect(page.locator("#card-active")).to_contain_text("On")
@@ -2306,8 +2446,6 @@ class AutoImportBrowserTest(unittest.TestCase):
                 "BPI Credit Card Not imported",
                 "Maya Not imported",
                 "Maya Credit Card Not imported",
-                f"Grab · GCash {fake_ynab.NEW_ACCOUNT_NAME}",
-                f"Grab · Card ending 9876 {fake_ynab.EXISTING_ACCOUNT_NAME}",
             ]
         )
         saved = self.store.get_user(SUB)["mappings"]
@@ -2337,7 +2475,7 @@ class AutoImportBrowserTest(unittest.TestCase):
         # 6. The browser's own YNAB session ends (30 minutes idle). "Edit mappings"
         #    connects with auto-import's saved YNAB token instead of asking to log in.
         web_state.STORE.clear()
-        rotated_again = {**rotated, "refresh_token": "made-up-third-ynab-refresh"}
+        rotated_again = {**self.ROTATED, "refresh_token": "made-up-third-ynab-refresh"}
         with mock.patch.object(ynab_oauth, "refresh", return_value=rotated_again):
             with page.expect_response(
                 lambda r: r.url.endswith("/api/auto-import/ynab-session")
@@ -2345,38 +2483,40 @@ class AutoImportBrowserTest(unittest.TestCase):
                 page.click("#edit-btn")
             self.assertEqual(reconnect.value.status, 200)
             expect(page.locator("#auto-setup-view")).to_be_visible()
-        expect(page.locator("#ynab-on")).to_be_visible()
-        expect(page.locator("#plan")).to_have_value(fake_ynab.PLAN_ID)
+        expect(page.locator("#ynab-off")).to_be_hidden()
         expect(page.locator('tr[data-wallet="gcash"] .account-select')).to_have_value(
             fake_ynab.EXISTING_ACCOUNT_ID
         )
         expect(page.locator('tr[data-wallet="gcash-2"] input[data-account-input]')).to_have_value(
             "0918765"
         )
-        # The Grab rows come back too: the page sends them on every save
-        expect(grab_gcash).to_have_value(fake_ynab.NEW_ACCOUNT_ID)
-        expect(page.locator('tr[data-grab="grabpay"] .account-select')).to_have_value("")
-        expect(page.locator('tr[data-grab="card"] input[data-grab-last4]')).to_have_value("9876")
-        expect(page.locator('tr[data-grab="card"] .account-select')).to_have_value(
-            fake_ynab.EXISTING_ACCOUNT_ID
-        )
         page.click("#cancel-edit-btn")
 
-        # 7. Turn off and delete -> back to setup view with confirmation
+        # 7. The payment methods weren't touched by saving the wallets
+        page.click("#settings-link")
+        expect(page.locator("#ynab-on")).to_be_visible()
+        expect(gcash).to_be_enabled()
+        expect(gcash).to_have_value(fake_ynab.NEW_ACCOUNT_ID)
+        expect(page.locator('tr[data-payment="grabpay"] .account-select')).to_have_value("")
+        expect(card.locator("input[data-last4]")).to_have_value("9876")
+        expect(card.locator(".account-select")).to_have_value(fake_ynab.EXISTING_ACCOUNT_ID)
+
+        # 8. Turn off and delete
         with mock.patch.object(gmail, "revoke"):
             page.click("#delete-btn")
             expect(page.locator("#page-msg")).to_contain_text("deleted")
-            expect(page.locator("#auto-setup-view")).to_be_visible()
-            expect(page.locator("#card-gmail")).not_to_have_class(re.compile(r"\bcomplete\b"))
+            expect(page.locator("#settings-form")).to_be_hidden()
+        self.assertEqual(self.store.users, {})
 
         # Strict CSP allowed every script and stylesheet on the page
         self.assertEqual(self.console_errors, [])
 
     def test_goalsave_asks_for_the_date_of_birth_once_in_browser(self):
         page = self.page
-        page.goto(f"{self.server.url}/auto-import", wait_until="networkidle")
         self.sign_in()
         expect(page.locator("#plan")).to_have_value(fake_ynab.PLAN_ID)
+        self.save("/api/settings")
+        page.goto(f"{self.server.url}/auto-import", wait_until="networkidle")
 
         # The first GoalSave row: its digits, its YNAB account, the date of birth
         first = page.locator('tr[data-wallet="gotyme_goalsave"]')
@@ -2406,18 +2546,7 @@ class AutoImportBrowserTest(unittest.TestCase):
         second.locator("input[data-account-input]").fill("11111")
         expect(page.locator("#save-msg")).to_be_hidden()
 
-        rotated = {
-            "access_token": fake_ynab.TOKEN,
-            "refresh_token": NEW_YNAB_REFRESH,
-            "expires_in": 7200,
-        }
-        with mock.patch.object(ynab_oauth, "refresh", return_value=rotated):
-            expect(page.locator("#save-btn")).to_be_enabled()
-            with page.expect_response(
-                lambda r: r.url.endswith("/api/auto-import") and r.request.method == "POST"
-            ) as save:
-                page.click("#save-btn")
-            self.assertEqual(save.value.status, 200)
+        self.save("/api/auto-import")
 
         expect(page.locator("#wallets-table tbody tr")).to_contain_text(
             [

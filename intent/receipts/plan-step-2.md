@@ -44,6 +44,12 @@ The spec doesn't settle these. The product owner accepted each one with the plan
 | `statement_etl/web/static/ynab_connect.js` | New: the YNAB connection and account lists, moved out of `auto_import.js` so both pages use one copy |
 | `statement_etl/web/auto_import.py`, `templates/auto_import.html`, `static/auto_import.js` | Keep wallets, passwords and Recent imports. `POST /api/auto-import` saves only those. Google sign-in returns to `/settings`. |
 | `statement_etl/web/app.py`, `templates/index.html`, `templates/transfer_rules.html`, `static/app.css` | Register the page, show the menu |
+| `statement_etl/web/ynab_auth.py`, `web/transfer_rules.py`, `autoimport/receipts.py`, `templates/privacy.html`, `templates/terms.html` | Added while building: YNAB login returns to `/settings`, messages name Settings, and the legal pages show the menu |
+
+Also settled while building 2b:
+
+- Background checks are on while any wallet or any payment method is. Turning the last one off stops Gmail's notifications, and turning one on again starts from that moment, so emails from in between aren't imported.
+- The page asks before a plan change only when a wallet has an account to lose.
 
 **2c: Receipts page**
 

@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings · Statement → YNAB Import</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+{#- One payment method's YNAB account: the same select the wallet rows use.
+    `name` is how the page words it ("GCash", "Card ending 1234"). -#}
+{%- macro account_select(name, row) %}
+<select class="account-select" data-saved-account-id="{{ row.account_id }}"
+        aria-label="YNAB account for {{ name }}" disabled>
+  <option value="">Don't import</option>
+  {%- if row.account_id %}
+  <option value="{{ row.account_id }}" selected>{{ row.account_name }}</option>
+  {%- endif %}
+</select>
+{%- endmacro %}
+
+{#- A saved card (or, with an empty `card`, the blank row "+ Add a card" copies) #}
+{%- macro card_row(card) %}
+<tr data-payment="card">
+  <td class="wallet-cell">
+    <div class="input-field">
+      <input type="text" data-last4 aria-label="Card last 4 digits"
+             placeholder="Last 4 digits" value="{{ card.last4 }}"
+             autocomplete="off" inputmode="numeric" maxlength="4">
+      <span class="field-note muted">Card last 4 digits</span>
+    </div>
+  </td>
+  <td class="account-cell">{{ account_select("Card ending " ~ card.last4 if card.last4 else "card", card) }}</td>
+  <td class="test-cell">
+    <button type="button" class="secondary small-btn remove-card-btn"
+            aria-label="Remove this card">Remove</button>
+  </td>
+</tr>
+{%- endmacro %}
+
+{% set nav = "settings" %}{% include "nav.html" %}
+<main class="narrow" id="settings-main"
+      data-gmail-connected="{{ 'true' if gmail_connected else 'false' }}"
+      data-has-saved-ynab="{{ 'true' if has_saved_ynab else 'false' }}">
+  <header>
+    <h1>Settings</h1>
+  </header>
+
+  <div id="page-msg" class="msg ok{% if not saved %} hidden{% endif %}">
+    {%- if saved %}✓ Saved.
+    {%- if not wallets_on %} To import statements too, <a href="/auto-import">choose your wallets on Auto-import</a>.{% endif %}
+    {%- endif %}</div>
+
+  <div id="settings-form">
+    <!-- ① Gmail -->
+    <section id="card-gmail" class="card{% if gmail_connected %} complete{% endif %}">
+      <h2><span><span class="num">1</span>Gmail</span><span class="done">✓</span></h2>
+      {%- if gmail_connected %}
+      <div class="actions">
+        <span id="gmail-on-label">● Connected as <strong>{{ gmail_email }}</strong></span>
+        <a class="btn-link secondary" href="/google/login">Switch account</a>
+      </div>
+      {%- else %}
+      <div class="actions">
+        <span class="muted">○ Not connected</span>
+        <a id="gmail-connect-btn" class="btn-link" href="/google/login">Connect Gmail</a>
+      </div>
+      {%- endif %}
+      <p class="small-note muted">Read-only access, for invited Google accounts. Only emails
+        matching the statement and receipt searches are opened.</p>
+      <div id="gmail-msg" class="msg err{% if not google_error %} hidden{% endif %}">{{ google_error }}</div>
+    </section>
+
+    <!-- ② YNAB and its plan -->
+    <section id="card-ynab" class="card{% if not gmail_connected %} disabled{% endif %}">
+      <h2><span><span class="num">2</span>YNAB</span><span class="done">✓</span></h2>
+      <div id="ynab-off" class="actions">
+        <span class="muted">○ Not connected</span>
+        <button id="connect-btn" type="button">Connect with YNAB login</button>
+      </div>
+      <div id="ynab-on" class="actions hidden">
+        <span>● Connected to YNAB</span>
+        <button id="reconnect-ynab-btn" class="secondary" type="button">Reconnect</button>
+      </div>
+      <div class="row spaced">
+        <label for="plan">Plan</label>
+        <select id="plan" data-saved-plan-id="{{ plan_id }}" disabled>
+          {%- if plan_id %}
+          <option value="{{ plan_id }}" selected>{{ plan_name }}</option>
+          {%- else %}
+          <option value="">— connect to YNAB first —</option>
+          {%- endif %}
+        </select>
+      </div>
+      <div id="ynab-msg" class="msg hidden"></div>
+    </section>
+
+    <!-- ③ Payment methods: one row per way of paying, each to its own YNAB account -->
+    <section id="card-payments" class="card{% if not gmail_connected %} disabled{% endif %}">
+      <h2><span><span class="num">3</span>Payment methods</span></h2>
+      <p class="muted no-margin">For Grab receipts. Each one goes to the YNAB account of what paid
+        for it. GCash and card receipts merge with the statement row when it's imported.</p>
+      <div class="table-wrap">
+        <table id="payment-table" data-max-cards="{{ max_cards }}">
+          <thead>
+            <tr><th>Paid with</th><th>YNAB account</th><th></th></tr>
+          </thead>
+          <tbody>
+            <tr data-payment="gcash">
+              <td class="wallet-cell"><strong>GCash</strong></td>
+              <td class="account-cell">{{ account_select("GCash", payment_methods.gcash) }}</td>
+              <td></td>
+            </tr>
+            <tr data-payment="grabpay">
+              <td class="wallet-cell"><strong>GrabPay Wallet</strong></td>
+              <td class="account-cell">{{ account_select("GrabPay Wallet", payment_methods.grabpay) }}</td>
+              <td></td>
+            </tr>
+            {%- for card in payment_methods.cards %}
+            {{ card_row(card) }}
+            {%- endfor %}
+            <tr class="add-wallet-row">
+              <td colspan="3">
+                <button type="button" id="add-card-btn" class="secondary small-btn">+ Add a card</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <template id="card-template">
+        {{ card_row({"last4": "", "account_id": "", "account_name": ""}) }}
+      </template>
+      <p class="small-note muted">With every one on "Don't import", Grab receipts aren't read.</p>
+    </section>
+
+    {%- if categorize_available %}
+    <!-- Hosted with a Gemini key only (config.CATEGORIZE_AVAILABLE) -->
+    <section id="card-categorize" class="card{% if not gmail_connected %} disabled{% endif %}">
+      <h2>Categories</h2>
+      <label class="check"><input id="categorize" type="checkbox"{% if categorize %} checked{% endif %}>
+        Categorize new transactions with Gemini</label>
+      <p class="small-note muted">After each automatic import, sends the new transactions' date,
+        account, payee, memo and amount, and your category names, to Google Gemini. Only categories
+        Gemini is at least {{ min_confidence }}% sure of are set; the others stay uncategorized.
+        <a href="/privacy">Privacy</a></p>
+    </section>
+    {%- endif %}
+
+    <div class="save-bar">
+      <div class="actions">
+        <button id="save-btn" type="button" disabled>Save</button>
+        <span class="muted">Your connections and payment methods are stored encrypted.</span>
+      </div>
+      <div id="save-msg" class="msg hidden"></div>
+    </div>
+  </div>
+
+  <!-- Turn off and delete: shown whenever a Firestore record exists for this Google account -->
+  {%- if has_stored_data %}
+  <section id="card-delete" class="card">
+    <h2>Turn off and delete</h2>
+    <div class="actions spaced-between">
+      <span class="muted">Stops importing statements and receipts, deletes your stored settings and
+        run log, and revokes Gmail access.</span>
+      <button id="delete-btn" class="danger" type="button">Turn off and delete my data</button>
+    </div>
+    <div id="delete-msg" class="msg hidden"></div>
+  </section>
+  {%- endif %}
+</main>
+{% include "footer.html" %}
+
+<script src="/static/ynab_connect.js"></script>
+<script src="/static/settings.js"></script>
+</body>
+</html>

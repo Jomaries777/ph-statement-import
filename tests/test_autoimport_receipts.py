@@ -144,8 +144,8 @@ class ImportTest(ReceiptTest):
         # the run isn't tried again, so the message says what to do about this one
         self.assertEqual(
             run["message"],
-            "Paid with Card ending 1234, which isn't mapped on this page."
-            " Map it for future receipts, and enter this one in YNAB yourself.",
+            "Paid with Card ending 1234, which has no YNAB account."
+            " Choose one in Settings for future receipts, and enter this one in YNAB yourself.",
         )
         self.assertEqual((run["account_id"], run["created"]), ("", 0))
         self.assertNotIn("ynab_transaction_id", run)

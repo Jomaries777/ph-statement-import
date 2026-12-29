@@ -1,44 +1,12 @@
-// The /auto-import page's script (templates/auto_import.html): Google + YNAB
-// setup steps, password testing, saving mappings, and "Turn off and delete".
-const $ = (id) => document.getElementById(id);
-
+// The /auto-import page's script (templates/auto_import.html): mapping wallets
+// to YNAB accounts, password testing, and Recent imports. Gmail, YNAB and the
+// plan are set up on /settings. Uses the helpers of ynab_connect.js.
 const mainEl = $("auto-import-main");
 const state = {
-  gmailConnected: mainEl ? mainEl.dataset.gmailConnected === "true" : false,
-  enabled: mainEl ? mainEl.dataset.enabled === "true" : false,
-  hasSavedYnab: mainEl ? mainEl.dataset.hasSavedYnab === "true" : false,
-  ynabConnected: false,
-  plans: [],
-  accounts: [],  // the chosen plan's YNAB accounts, for rows added later
+  enabled: mainEl.dataset.enabled === "true",
+  accountsLoaded: false,  // the plan's accounts are in the selects: safe to save
   saving: false,
-  deleting: false,
 };
-
-// ---- small helpers ---------------------------------------------------------
-
-function show(el, on = true) {
-  if (el) el.classList.toggle("hidden", !on);
-}
-
-function message(id, text, kind = "err") {
-  const el = $(id);
-  if (!el) return;
-  el.className = "msg " + kind;
-  el.textContent = text || "";
-  show(el, !!text);
-}
-
-async function api(path, options = {}) {
-  const resp = await fetch(path, options);
-  let body = null;
-  try { body = await resp.json(); } catch (_) { /* non-JSON error page */ }
-  if (!resp.ok) {
-    const err = new Error((body && body.error) || `Request failed (${resp.status})`);
-    err.reconnect = !!(body && body.reconnect);
-    throw err;
-  }
-  return body;
-}
 
 // One row per wallet: an account at a source ("gcash", "gcash-2", ...)
 function walletRows() {
@@ -66,61 +34,6 @@ function rowsBySource() {
     bySource.get(row.dataset.source).push(row);
   });
   return bySource;
-}
-
-// Every YNAB account select: the wallet rows' and the Grab rows' (same control)
-function accountSelects() {
-  return Array.from(document.querySelectorAll("#card-mappings .account-select"));
-}
-
-// ---- Grab receipts: one row per way of paying (gcash, grabpay, each card) ----
-
-function grabRows() {
-  return Array.from(document.querySelectorAll("#grab-table tbody tr[data-grab]"));
-}
-
-function grabCardRows() {
-  return grabRows().filter((row) => row.dataset.grab === "card");
-}
-
-function grabLast4(row) {
-  return row.querySelector("input[data-grab-last4]").value.trim();
-}
-
-// One row as the settings POST takes it (grab_payments in auto_import.py)
-function readGrabRow(row) {
-  const select = row.querySelector(".account-select");
-  const opt = select.selectedOptions[0];
-  const enabled = !!select.value;
-  return {
-    enabled,
-    account_id: enabled ? select.value : "",
-    account_name: enabled ? (opt.dataset.accountName || opt.text) : "",
-  };
-}
-
-function grabPayments() {
-  const byPayment = (payment) => readGrabRow(grabRows().find((r) => r.dataset.grab === payment));
-  return {
-    gcash: byPayment("gcash"),
-    grabpay: byPayment("grabpay"),
-    cards: grabCardRows().map((row) => ({ last4: grabLast4(row), ...readGrabRow(row) })),
-  };
-}
-
-// The same checks as the server's (_validate_grab_payments in auto_import.py).
-// Grab rows may share a YNAB account with each other and with the wallets.
-function grabMessage() {
-  const digits = grabCardRows().map(grabLast4);
-  if (digits.some((d) => !/^\d{4}$/.test(d))) return "Card last 4 must be 4 digits.";
-  if (new Set(digits).size < digits.length) return "Two Grab cards have the same last 4 digits.";
-  return "";
-}
-
-// "+ Add a card" stops at the most the server takes (data-max-cards)
-function refreshAddCardButton() {
-  const max = Number($("grab-table").dataset.maxCards);
-  $("add-grab-card-btn").disabled = grabCardRows().length >= max;
 }
 
 function isMapped(row) {
@@ -174,51 +87,21 @@ function readRowInputs(row) {
 // ---- step state & validation -----------------------------------------------
 
 function refreshState() {
-  if (!$("auto-setup-view")) return;
-
-  $("card-gmail").classList.toggle("complete", state.gmailConnected);
-  show($("gmail-on"), state.gmailConnected);
-  show($("gmail-off"), !state.gmailConnected);
-
-  $("card-ynab").classList.toggle("complete", state.ynabConnected);
-  show($("ynab-on"), state.ynabConnected);
-  show($("ynab-off"), !state.ynabConnected);
-
-  const planSelect = $("plan");
-  const planId = planSelect.value;
-  $("card-plan").classList.toggle("disabled", !state.ynabConnected);
-  $("card-plan").classList.toggle("complete", state.ynabConnected && !!planId);
-
-  const selectedPlan = planSelect.selectedOptions[0];
-  $("account-col-header").textContent =
-    state.ynabConnected && planId && selectedPlan
-      ? `YNAB account in "${selectedPlan.text}"`
-      : "YNAB account";
-
   let mappedCount = 0;
   let allInputsFilled = true;
-  let duplicateMessage = walletsMessage() || grabMessage();
+  let problem = walletsMessage();
   const seenAccounts = new Map();
 
-  accountSelects().forEach((select) => {
-    select.disabled = !state.ynabConnected || !planId;
-  });
-  // A Grab row that's on counts as a mapping: Grab alone is enough to turn on
-  mappedCount += grabRows().filter((row) => !!row.querySelector(".account-select").value).length;
-  refreshAddCardButton();
+  accountSelects().forEach((select) => { select.disabled = !state.accountsLoaded; });
 
   walletRows().forEach((row) => {
-    const select = row.querySelector(".account-select");
-    const testBtn = row.querySelector(".test-btn");
-    testBtn.disabled = !state.gmailConnected;
-
-    const accountId = select.value;
+    const accountId = row.querySelector(".account-select").value;
     if (!accountId) return;
     mappedCount += 1;
 
     const sourceName = walletName(row);
-    if (seenAccounts.has(accountId) && !duplicateMessage) {
-      duplicateMessage =
+    if (seenAccounts.has(accountId) && !problem) {
+      problem =
         `${seenAccounts.get(accountId)} and ${sourceName} cannot use the same YNAB account, ` +
         "because their balance checks would conflict.";
     }
@@ -228,123 +111,47 @@ function refreshState() {
     if (!complete) allInputsFilled = false;
   });
 
-  if (duplicateMessage) {
-    message("save-msg", duplicateMessage, "err");
-    state.shownRowsMessage = duplicateMessage;
+  if (problem) {
+    message("save-msg", problem, "err");
+    state.shownRowsMessage = problem;
   } else if (state.shownRowsMessage && $("save-msg").textContent === state.shownRowsMessage) {
     message("save-msg", "");
     state.shownRowsMessage = "";
   }
 
+  // With it on, "Don't import" everywhere can be saved: that turns statements off
   const ready =
-    state.gmailConnected &&
-    state.ynabConnected &&
-    !!planId &&
-    mappedCount > 0 &&
-    allInputsFilled &&
-    !duplicateMessage;
-
-  $("card-mappings").classList.toggle("complete", ready);
+    state.accountsLoaded && allInputsFilled && !problem && (mappedCount > 0 || state.enabled);
+  $("card-mappings").classList.toggle("complete", ready && mappedCount > 0);
   $("save-btn").disabled = !ready || state.saving;
 }
 
-// ---- ② YNAB & ③ Plan / Accounts --------------------------------------------
+// ---- YNAB accounts ---------------------------------------------------------
 
-function startYnabLogin() {
-  window.location.href = "/oauth/login?next=/auto-import";
-}
-
-function setYnabConnected(on, reason) {
-  state.ynabConnected = on;
-  if (!on) {
-    state.plans = [];
-    $("plan").replaceChildren(new Option("— connect to YNAB first —", ""));
-    state.accounts = [];
-    accountSelects().forEach((select) => {
-      select.replaceChildren(new Option("Don't import", ""));
-    });
-  }
-  if (reason) message("ynab-msg", reason);
-  refreshState();
-}
-
-// This browser's own YNAB session, or else auto-import's saved YNAB
-// connection (the browser's session ends after 30 minutes idle), so the page
-// doesn't ask to log in to YNAB again while auto-import is still connected.
+// Connect with the YNAB connection saved in Settings and list the plan's accounts
 async function connectYnab() {
   try {
-    const status = await api("/api/status");
-    let connected = status.connected;
-    let reason = status.connect_error;
-    if (!connected && state.hasSavedYnab) {
-      connected = (await api("/api/auto-import/ynab-session", { method: "POST" })).connected;
-      reason = connected ? null : "Your saved YNAB connection has ended. Reconnect to YNAB.";
+    const { connected, reason } = await ynabConnection(true);
+    if (connected) {
+      await loadAccounts(mainEl.dataset.planId);
+      state.accountsLoaded = true;
+    } else {
+      ynabProblem(reason);
     }
-    setYnabConnected(connected, reason);
-    if (connected) await loadPlans();
   } catch (err) {
-    message("ynab-msg", err.message);
-  }
-}
-
-async function loadPlans() {
-  try {
-    state.plans = await api("/api/plans");
-    const select = $("plan");
-    const savedPlanId = select.dataset.savedPlanId || "";
-    select.replaceChildren(new Option("Choose a plan…", ""));
-    state.plans.forEach((p) => select.add(new Option(p.name, p.id)));
-
-    if (savedPlanId && state.plans.some((p) => p.id === savedPlanId)) {
-      select.value = savedPlanId;
-      await loadAccounts();
-    } else if (state.plans.length === 1) {
-      select.value = state.plans[0].id;
-      await loadAccounts();
-    }
-    message("plan-msg", "");
-  } catch (err) {
-    if (err.reconnect) setYnabConnected(false, err.message);
-    else message("plan-msg", err.message);
+    ynabProblem(err.message);
   }
   refreshState();
 }
 
-// The plan's accounts as a select's options, keeping the account it was saved with
-function fillAccountSelect(select) {
-  const savedAccountId = select.dataset.savedAccountId || "";
-  select.replaceChildren(new Option("Don't import", ""));
-  state.accounts.forEach((a) => {
-    const opt = new Option(`${a.name} (${a.type}) – ${a.balance}`, a.id);
-    opt.dataset.accountName = a.name;
-    select.add(opt);
-  });
-  if (savedAccountId && state.accounts.some((a) => a.id === savedAccountId)) {
-    select.value = savedAccountId;
-  }
+// Why the accounts can't be chosen, with a link to Settings; "" hides it
+function ynabProblem(text) {
+  $("ynab-msg").textContent = text || "";
+  show($("ynab-off"), !!text);
+  if (text) state.accountsLoaded = false;
 }
 
-async function loadAccounts() {
-  const planId = $("plan").value;
-  const selects = accountSelects();
-  selects.forEach((s) => s.replaceChildren(new Option(planId ? "Loading…" : "Don't import", "")));
-  refreshState();
-  if (!planId) return;
-
-  try {
-    state.accounts = await api(`/api/plans/${encodeURIComponent(planId)}/accounts`);
-    selects.forEach(fillAccountSelect);
-    message("plan-msg", "");
-  } catch (err) {
-    state.accounts = [];
-    selects.forEach((s) => s.replaceChildren(new Option("Don't import", "")));
-    if (err.reconnect) setYnabConnected(false, err.message);
-    else message("plan-msg", err.message);
-  }
-  refreshState();
-}
-
-// ---- ④ Test, Save & Delete -------------------------------------------------
+// ---- test & save -------------------------------------------------------------
 
 async function testSource(row) {
   const sourceKey = row.dataset.source;
@@ -360,47 +167,33 @@ async function testSource(row) {
   btn.textContent = "Testing…";
   message(msgId, "Checking your newest statement email in Gmail…", "info");
   try {
-    const res = await api("/api/auto-import/test", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      // With the account's digits, the newest email for that account is tried
-      body: JSON.stringify({ source: sourceKey, inputs, account: rowAccount(row) || null }),
+    // With the account's digits, the newest email for that account is tried
+    const res = await postJson("/api/auto-import/test", {
+      source: sourceKey, inputs, account: rowAccount(row) || null,
     });
     message(msgId, (res.ok ? "✓ " : "✗ ") + res.message, res.ok ? "ok" : "err");
   } catch (err) {
     message(msgId, err.message, "err");
   } finally {
-    btn.disabled = !state.gmailConnected;
+    btn.disabled = false;
     btn.textContent = "Test";
   }
 }
 
 async function saveSettings() {
-  const planSelect = $("plan");
-  const planId = planSelect.value;
-  const planName = planSelect.selectedOptions[0] ? planSelect.selectedOptions[0].text : "";
   const mappings = {};
   const passwordInputs = {};
 
   walletRows().forEach((row) => {
     const walletId = row.dataset.wallet;
-    const select = row.querySelector(".account-select");
-    const accountId = select.value;
-    const opt = select.selectedOptions[0];
-    const accountName = (opt && opt.dataset.accountName) || (opt ? opt.text : "");
-    const enabled = !!accountId;
-    mappings[walletId] = {
-      source: row.dataset.source,
-      account_id: enabled ? accountId : "",
-      account_name: enabled ? accountName : "",
-      enabled,
-    };
+    const account = readAccount(row);
+    mappings[walletId] = { source: row.dataset.source, ...account };
     // A shared password goes with the source's first row, mapped or not
     const sharedFirst =
       row.dataset.sharedPassword &&
       passwordRow(row) === row &&
       rowsBySource().get(row.dataset.source).some(isMapped);
-    const inputs = enabled || sharedFirst ? readRowInputs(row).inputs : {};
+    const inputs = account.enabled || sharedFirst ? readRowInputs(row).inputs : {};
     const accountInput = row.querySelector("input[data-account-input]");
     if (accountInput && rowAccount(row)) inputs[accountInput.dataset.accountInput] = rowAccount(row);
     if (Object.keys(inputs).length) passwordInputs[walletId] = inputs;
@@ -412,23 +205,14 @@ async function saveSettings() {
   $("save-btn").textContent = "Saving…";
   message("save-msg", "");
   try {
-    await api("/api/auto-import", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        plan_id: planId,
-        plan_name: planName,
-        mappings,
-        password_inputs: passwordInputs,
-        // always sent: a save without it turns Grab off and forgets its rows
-        grab_payments: grabPayments(),
-        // only on the page when the server can categorize
-        categorize: !!($("categorize") && $("categorize").checked),
-      }),
+    await postJson("/api/auto-import", {
+      plan_id: mainEl.dataset.planId,  // the plan these accounts are from
+      mappings,
+      password_inputs: passwordInputs,
     });
     window.location.href = "/auto-import";
   } catch (err) {
-    if (err.reconnect) setYnabConnected(false, err.message);
+    if (err.body && err.body.reconnect) ynabProblem(err.message);
     else message("save-msg", err.message, "err");
     state.saving = false;
     $("save-btn").textContent = label;
@@ -436,7 +220,7 @@ async function saveSettings() {
   }
 }
 
-// ---- ④ Several accounts at one source (GCash) --------------------------------
+// ---- several accounts at one source (GCash) ----------------------------------
 
 function wireWalletRow(row) {
   row.querySelector(".account-select").addEventListener("change", refreshState);
@@ -490,76 +274,6 @@ function addWallet(sourceKey) {
   refreshState();
 }
 
-// ---- ④ Grab receipts: wiring and "+ Add a card" ------------------------------
-
-function wireGrabRow(row) {
-  row.querySelector(".account-select").addEventListener("change", refreshState);
-  const last4 = row.querySelector("input[data-grab-last4]");
-  if (last4) last4.addEventListener("input", refreshState);
-  const remove = row.querySelector(".remove-grab-card-btn");
-  if (remove) {
-    remove.addEventListener("click", () => {
-      row.remove();
-      refreshState();
-    });
-  }
-}
-
-// A blank card row from the page's template, with this plan's accounts in its select
-function addGrabCard() {
-  const row = $("grab-card-template").content.firstElementChild.cloneNode(true);
-  fillAccountSelect(row.querySelector(".account-select"));
-  $("grab-table").querySelector(".add-wallet-row").before(row);
-  wireGrabRow(row);
-  row.querySelector("input[data-grab-last4]").focus();
-  refreshState();
-}
-
-async function deleteAllData() {
-  if (state.deleting) return;
-  state.deleting = true;
-  $("delete-btn").disabled = true;
-  $("delete-btn").textContent = "Deleting…";
-  message("delete-msg", "");
-  message("page-msg", "");
-  try {
-    const res = await api("/api/auto-import/delete", { method: "POST" });
-    state.gmailConnected = false;
-    state.enabled = false;
-    show($("auto-on-view"), false);
-    show($("card-delete"), false);
-    show($("auto-setup-view"), true);
-    if ($("cancel-edit-btn")) show($("cancel-edit-btn"), false);
-    $("save-btn").textContent = "Turn on";
-    walletRows().forEach((row) => {
-      if (row.dataset.wallet !== row.dataset.source) {  // an added account
-        row.remove();
-        return;
-      }
-      row.querySelector(".account-select").value = "";
-      row.querySelectorAll("input[data-input], input[data-account-input]").forEach((input) => {
-        input.value = "";
-      });
-      row.querySelectorAll("[data-input] + .field-note").forEach((note) => show(note, false));
-      message(`test-msg-${row.dataset.wallet}`, "");
-    });
-    grabCardRows().forEach((row) => row.remove());
-    grabRows().forEach((row) => { row.querySelector(".account-select").value = ""; });
-    refreshState();
-    if (res.warning) {
-      message("page-msg", "⚠ " + res.warning, "warn");
-    } else {
-      message("page-msg", "✓ Auto-import turned off and your stored data was deleted.", "ok");
-    }
-  } catch (err) {
-    message("delete-msg", err.message, "err");
-    $("delete-btn").disabled = false;
-    $("delete-btn").textContent = "Turn off and delete my data";
-  } finally {
-    state.deleting = false;
-  }
-}
-
 async function clearRuns() {
   const ok = window.confirm(
     "Hide these imports from the list? Emails already imported won't be imported again.",
@@ -605,9 +319,6 @@ async function refreshRuns() {
 // ---- wire up events & initialize -------------------------------------------
 
 if ($("auto-setup-view")) {
-  $("connect-btn").addEventListener("click", startYnabLogin);
-  $("reconnect-ynab-btn").addEventListener("click", startYnabLogin);
-  $("plan").addEventListener("change", () => { loadAccounts(); });
   $("save-btn").addEventListener("click", saveSettings);
 
   if ($("edit-btn")) {
@@ -630,9 +341,6 @@ if ($("auto-setup-view")) {
       show($("auto-on-view"), true);
     });
   }
-  if ($("delete-btn")) {
-    $("delete-btn").addEventListener("click", deleteAllData);
-  }
   // The Recent imports card is replaced on each refresh, so its button's
   // clicks are caught here rather than on the button itself
   document.addEventListener("click", (e) => {
@@ -641,24 +349,14 @@ if ($("auto-setup-view")) {
   if ($("card-runs")) scheduleRunsRefresh();
 
   walletRows().forEach(wireWalletRow);
-  grabRows().forEach(wireGrabRow);
-  $("add-grab-card-btn").addEventListener("click", addGrabCard);
   document.querySelectorAll(".add-wallet-btn").forEach((btn) => {
     btn.addEventListener("click", () => addWallet(btn.dataset.source));
   });
 
   (async function init() {
-    const params = new URLSearchParams(location.search);
-    const oauthError = params.get("oauth_error");
-    if (oauthError) {
-      message("ynab-msg", `Could not connect to YNAB (${oauthError}). Try again.`);
-    }
-    if (oauthError || params.get("google_error")) {
-      history.replaceState(null, "", "/auto-import");
-    }
     // With auto-import on, the setup view waits for "Edit mappings", so a
     // visit that only reads the run log doesn't refresh the saved YNAB token
-    if (!state.enabled) await connectYnab();
     refreshState();
+    if (!state.enabled) await connectYnab();
   })();
 }

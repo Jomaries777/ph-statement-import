@@ -24,7 +24,7 @@ runner.process_user() calls these, in its steps 3 and 4, before the statements:
 
 What happens when something fails, the same as for a statement email:
     - A receipt that can't be read (PARSE_ERROR) or whose payment method isn't
-      on the page (NO_WALLET) is recorded as that email's run, so it isn't
+      in Settings (NO_WALLET) is recorded as that email's run, so it isn't
       tried again every 15 minutes, nor when the method is mapped later: the
       NO_WALLET message says to enter that one in YNAB by hand. A parser bug
       is a PARSE_ERROR too, so it never stops the statements in the same poll.
@@ -89,6 +89,11 @@ def sender_enabled(user: dict, sender: str) -> bool:
     return sender == SOURCE_KEY and _any_method_on(user)
 
 
+def receipts_on(user: dict) -> bool:
+    """Are any receipts read? A sender is on, and a payment method goes to an account."""
+    return sender_enabled(user, SOURCE_KEY) and _any_method_on(user)
+
+
 def _any_method_on(user: dict) -> bool:
     """Does at least one payment method go to a YNAB account?"""
     return any(method.get("enabled") for method in payment_methods(user).values())
@@ -100,7 +105,7 @@ def find_new_receipts(user: dict, gmail_token: str) -> list[str]:
     find_new_receipts(user, "token") -> ["18c2f0a1b2"]
     [] without searching when Grab is off, or no payment method is turned on.
     """
-    if not (sender_enabled(user, SOURCE_KEY) and _any_method_on(user)):
+    if not receipts_on(user):
         return []
     # As find_new_emails(): from a little before the last check
     since = (user.get("last_checked") or datetime.now(UTC)) - runner.SEARCH_OVERLAP
@@ -178,8 +183,8 @@ def _import_receipt(user, msg_id, gmail_token, ynab_token, result, target, progr
     if mapping is None:
         # Recorded and not tried again, so say what to do about this one
         result["message"] = (
-            f"Paid with {label}, which isn't mapped on this page."
-            " Map it for future receipts, and enter this one in YNAB yourself."
+            f"Paid with {label}, which has no YNAB account."
+            " Choose one in Settings for future receipts, and enter this one in YNAB yourself."
         )
         return runner.NO_WALLET
     if mapping.get("enabled") is not True:
