@@ -1,5 +1,5 @@
 # Plan: receipts, step 2 (from intent.md 2026-12-29)
-From: [spec.md](spec.md), approved 2026-12-29. Status: approved 2026-12-29, with the four decisions below.
+From: [spec.md](spec.md), approved 2026-12-29. Status: approved 2026-12-29, with the four decisions below. Step numbers here are from before 2026-12-29: manual upload is now step 6 and Needs review step 7.
 
 Step 2 is the Statements, Receipts and Settings pages, the list of imported receipts, and shared payment methods. Accepted when an existing Grab user has nothing to set up again.
 

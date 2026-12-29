@@ -2554,19 +2554,22 @@ class AutoImportBrowserTest(unittest.TestCase):
     }
 
     def save(self, path):
-        """Click Save and wait for its answer, with YNAB's token refresh faked.
+        """Click Save, with YNAB's token refresh faked, and wait for its answer
+        and for the page that the script opens after it.
 
         A click doesn't navigate, so waiting for "networkidle" would return at
-        once, and the POST could reach the real refresh() and fail.
+        once, and the POST could reach the real refresh() and fail. Returning
+        before the new page opens would let it interrupt the test's next goto().
         """
         page = self.page
         with mock.patch.object(ynab_oauth, "refresh", return_value=self.ROTATED):
             expect(page.locator("#save-btn")).to_be_enabled()
-            with page.expect_response(
-                lambda r: r.url.endswith(path) and r.request.method == "POST"
-            ) as save:
-                page.click("#save-btn")
-            self.assertEqual(save.value.status, 200)
+            with page.expect_navigation():
+                with page.expect_response(
+                    lambda r: r.url.endswith(path) and r.request.method == "POST"
+                ) as save:
+                    page.click("#save-btn")
+                self.assertEqual(save.value.status, 200)
 
     def test_setup_test_turn_on_and_delete_in_browser(self):
         page = self.page
