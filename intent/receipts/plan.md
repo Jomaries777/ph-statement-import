@@ -9,7 +9,7 @@ Two pull requests. Step 1 starts only when step 0's result is recorded in the sp
 
 | File | Change |
 |---|---|
-| `intent/receipts/matching_test.py` | New, run by hand. `create` adds the receipts and statement rows; `show` prints what YNAB has. |
+| `intent/receipts/matching_test.py` | New, run by hand. `create` adds the receipts and statement rows; `show` prints what YNAB has. It also sends one receipt with a memo, as the app does today, to compare with. |
 | `intent/receipts/spec.md` | The results, under "Step 0: the test" |
 
 **Step 1: blank memo**

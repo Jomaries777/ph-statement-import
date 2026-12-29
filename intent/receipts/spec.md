@@ -155,7 +155,19 @@ On a test account in a spare YNAB plan, through the API:
 | The receipt's ID is gone | Save the surviving ID instead |
 | Two separate transactions | Stop |
 
-Results: not run yet.
+**Results, 2026-12-29:** passed, so step 1 can start.
+
+- Each receipt and its statement row became **one** transaction, also for two receipts of the same amount and date. Two days apart, matched at once, before anything was approved in YNAB.
+- It keeps the receipt's ID, date and payee (`GrabFood`), and gets `matched_transaction_id`. The statement row turned it from uncleared to **cleared**.
+- **The memo stays blank.** YNAB doesn't copy the statement's memo. A receipt that has a memo keeps its own.
+- The statement row isn't listed in the account any more, so its `import_id` can't be seen there. YNAB's response to the import does list both IDs, eight for four rows.
+
+After approving the matches in YNAB:
+
+- The transaction keeps the receipt's ID, date, payee and blank memo, and now has the statement row's `import_id`.
+- Sending the same statement rows again added nothing: YNAB skipped all four.
+
+Not tested: sending the statement again **before** the matches are approved. Then the `import_id` isn't visible in the account, so `find_already_imported()` would count those rows as new in its message. This is the same today for receipts with a memo.
 
 ## Out of scope
 
