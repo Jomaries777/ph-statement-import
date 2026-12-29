@@ -1,5 +1,5 @@
 # Spec: receipts from Gmail to YNAB
-From: [intent.md](intent.md), approved 2026-12-29. Status: draft, for the product owner's review.
+From: [intent.md](intent.md), approved 2026-12-29. Status: approved 2026-12-29, including concern 2 (the balance check leaves out uncleared entries).
 
 ## Areas of concern
 
