@@ -364,7 +364,7 @@ def _wallet_rows(user: dict | None) -> list[dict]:
 
 
 def _grab_page_rows(user: dict | None) -> dict:
-    """The saved Grab payments in the shape the settings POST takes, for the page.
+    """The saved payment methods in the shape the settings POST takes, for the page.
 
     {"gcash": {"account_id": "a1", "account_name": "GCash", "enabled": True},
      "card:1234": {"account_id": "a2", "account_name": "BPI", "enabled": True}}
@@ -376,7 +376,7 @@ def _grab_page_rows(user: dict | None) -> dict:
     Nothing saved (or unreadable) shows the same rows, all off.
     """
     try:
-        saved = receipts.grab_payments(user) if user else {}
+        saved = receipts.payment_methods(user) if user else {}
     except (store.DecryptError, ValueError):
         saved = {}
     off = {"enabled": False, "account_id": "", "account_name": ""}
@@ -978,7 +978,11 @@ def _validate_settings(body: object) -> tuple[dict | None, str | None]:
         "plan_name": plan_name or plan_id,
         "mappings": clean_mappings,
         "password_inputs": clean_inputs,
-        "grab_payments": clean_grab,
+        "payment_methods": clean_grab,
+        # Grab has no switch of its own on the page yet: a method that's on turns it on
+        "receipt_senders": {
+            receipts.SOURCE_KEY: any(row["enabled"] for row in clean_grab.values())
+        },
         # Gemini categorizes what each import creates; only where the server can
         "categorize": config.CATEGORIZE_AVAILABLE and body.get("categorize") is True,
     }, None

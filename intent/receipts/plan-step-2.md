@@ -1,11 +1,11 @@
 # Plan: receipts, step 2 (from intent.md 2026-12-29)
-From: [spec.md](spec.md), approved 2026-12-29. Status: draft, waiting for the product owner.
+From: [spec.md](spec.md), approved 2026-12-29. Status: approved 2026-12-29, with the four decisions below.
 
 Step 2 is the Statements, Receipts and Settings pages, the list of imported receipts, and shared payment methods. Accepted when an existing Grab user has nothing to set up again.
 
-## Decisions for the product owner
+## Decisions
 
-These aren't settled by the spec. Approving this plan accepts the recommendation for each.
+The spec doesn't settle these. The product owner accepted each one with the plan.
 
 1. **Three pull requests instead of one.** The spec says one per step, but this step replaces the whole auto-import page. Smaller ones are safer to check, and the app works after each.
 2. **"Categorize with Gemini" moves to Settings.** It applies to statements and receipts, and the spec doesn't place it.
@@ -33,7 +33,7 @@ These aren't settled by the spec. Approving this plan accepts the recommendation
 |---|---|
 | `statement_etl/autoimport/store.py` | `payment_methods` is encrypted like `grab_payments`. `receipt_senders` is `{"grab": true}`, in plain text: it has nothing private. |
 | `statement_etl/autoimport/receipts.py` | `payment_methods(user)` and `sender_enabled(user, "grab")`. With only `grab_payments` saved, the first returns those, and Grab is on if any of them is. No other sender is ever turned on this way. |
-| `statement_etl/web/auto_import.py` | Saving writes the new fields and removes `grab_payments` |
+| `statement_etl/web/auto_import.py` | Saving writes the new fields. `store.save_user()` removes `grab_payments` in the same write. |
 
 **2b: Settings page and menu**
 

@@ -9,6 +9,7 @@ reference number in a test.
 
 import base64
 import copy
+import json
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest import mock
@@ -186,6 +187,11 @@ def ynab_account(**fields):
 ENCRYPTION_KEY = base64.urlsafe_b64encode(b"made-up key for tests, 32 bytes!").decode()
 
 
+def old_grab_payments(payments):
+    """`payments` as the app saved them when Grab was the only sender, for FakeStore.users."""
+    return {store.OLD_PAYMENT_METHODS: store.encrypt(json.dumps(payments))}
+
+
 class FakeStore:
     """The functions of autoimport/store.py, keeping records in dicts instead of Firestore.
 
@@ -197,6 +203,8 @@ class FakeStore:
     """
 
     DecryptError = store.DecryptError
+    PAYMENT_METHODS = store.PAYMENT_METHODS
+    OLD_PAYMENT_METHODS = store.OLD_PAYMENT_METHODS
     encrypt = staticmethod(store.encrypt)
     decrypt = staticmethod(store.decrypt)
 
@@ -211,7 +219,10 @@ class FakeStore:
         return {"sub": sub, **copy.deepcopy(self.users[sub])}
 
     def save_user(self, sub, **fields):
-        self.users.setdefault(sub, {}).update(store.encrypt_secrets(fields))
+        user = self.users.setdefault(sub, {})
+        user.update(store.encrypt_secrets(fields))
+        if store.PAYMENT_METHODS in fields:  # as save_user() does
+            user.pop(store.OLD_PAYMENT_METHODS, None)
 
     def list_enabled_users(self):
         return [self.get_user(sub) for sub, user in self.users.items() if user.get("enabled")]

@@ -32,7 +32,7 @@ from statement_etl.web import auto_import, config, token_store, ynab_oauth
 from statement_etl.web import state as web_state
 from tests.e2e import fake_ynab
 from tests.e2e.fake_server import FakeServer
-from tests.fakes import ACCOUNT_ID, ENCRYPTION_KEY, PLAN_ID, FakeStore
+from tests.fakes import ACCOUNT_ID, ENCRYPTION_KEY, PLAN_ID, FakeStore, old_grab_payments
 from tests.hosted import HOSTED_ENV, PUBLIC_URL, SECRETS, hosted_mode
 
 try:
@@ -1052,9 +1052,9 @@ class GrabPaymentsTest(AutoImportWebTest):
         self.assertEqual(self.save(self.payload(grab)).status_code, 200)
 
         saved = self.store.get_user(SUB)
-        self.assertNotIn(OTHER_ACCOUNT_ID, saved["grab_payments"])  # not plain text
+        self.assertNotIn(OTHER_ACCOUNT_ID, saved["payment_methods"])  # not plain text
         self.assertEqual(
-            receipts.grab_payments(saved),
+            receipts.payment_methods(saved),
             {
                 "gcash": {
                     "account_id": OTHER_ACCOUNT_ID,
@@ -1069,6 +1069,31 @@ class GrabPaymentsTest(AutoImportWebTest):
                 },
             },
         )
+
+    def test_saving_turns_grab_on_only_with_a_method_that_is_on(self):
+        for on in (True, False):
+            with self.subTest(on=on):
+                self.assertEqual(
+                    self.save(self.payload({"gcash": self.row(enabled=on)})).status_code, 200
+                )
+                self.assertEqual(self.store.get_user(SUB)["receipt_senders"], {"grab": on})
+
+    def test_a_grab_setup_from_before_payment_methods(self):
+        # shown on the page as it was, and one copy left after a save
+        gcash = {"account_id": OTHER_ACCOUNT_ID, "account_name": "Wallet", "enabled": True}
+        self.sign_in_google()
+        self.store.users[SUB].update(old_grab_payments({"gcash": gcash}))
+
+        with mock.patch.object(auto_import, "render_template", return_value="") as render:
+            self.client.get("/auto-import")
+        shown = render.call_args.kwargs["grab_payments"]
+        self.assertEqual(shown["gcash"], gcash)
+
+        self.assertEqual(self.save(self.payload(shown)).status_code, 200)
+        saved = self.store.get_user(SUB)
+        self.assertNotIn("grab_payments", saved)
+        self.assertEqual(receipts.payment_methods(saved)["gcash"], gcash)
+        self.assertEqual(saved["receipt_senders"], {"grab": True})
 
     def test_page_shows_grab_rows(self):
         self.sign_in_google()
@@ -1195,12 +1220,12 @@ class GrabPaymentsTest(AutoImportWebTest):
 
     def test_no_grab_payments_keeps_grab_off(self):
         self.assertEqual(self.save(valid_settings_payload()).status_code, 200)
-        self.assertEqual(receipts.grab_payments(self.store.get_user(SUB)), {})
+        self.assertEqual(receipts.payment_methods(self.store.get_user(SUB)), {})
 
     def test_turning_grab_off_clears_what_was_saved(self):
         self.save(self.payload({"gcash": self.row()}))
         self.assertEqual(self.save(valid_settings_payload()).status_code, 200)
-        self.assertEqual(receipts.grab_payments(self.store.get_user(SUB)), {})
+        self.assertEqual(receipts.payment_methods(self.store.get_user(SUB)), {})
 
     def test_delete_removes_grab_payments(self):
         self.save(self.payload({"gcash": self.row()}))

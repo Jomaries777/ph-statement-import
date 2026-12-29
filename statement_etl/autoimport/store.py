@@ -20,9 +20,13 @@ document per account, in the project's (default) database:
         password_inputs: {wallet id: <encrypted JSON {last_name, mobile_last4,
                           mobile_first7}>}  (mobile_first7 tells GCash accounts apart;
                           goalsave_last5, saved with the date of birth, GoalSave ones)
-        grab_payments: (encrypted JSON {payment: {account_id, account_name, enabled}}:
-                        the YNAB account for each way of paying a Grab receipt,
-                        "gcash", "grabpay", "card:1234"; receipts.grab_payments())
+        payment_methods: (encrypted JSON {payment: {account_id, account_name, enabled}}:
+                          the YNAB account for each way of paying a receipt,
+                          "gcash", "grabpay", "card:1234"; receipts.payment_methods())
+        receipt_senders: {"grab": True}  (whose receipts are read; receipts.sender_enabled())
+        grab_payments: the same as payment_methods, saved when Grab was the only
+                       sender. Read until the settings are saved again, which
+                       removes it.
         transfer_pairs: [{account_1_id, account_1_name, description_1,
                           account_2_id, account_2_name, description_2}]
                         (transfers.py; saved on /transfer-rules, also without
@@ -81,7 +85,8 @@ RUNS = "runs"  # subcollection of each user: one document per email and source
 # Record fields that are saved encrypted. Everything else is stored as is.
 ENCRYPTED_TOKENS = ("gmail_refresh_token", "ynab_refresh_token")
 ENCRYPTED_INPUTS = "password_inputs"  # {source key: {input name: value}}
-ENCRYPTED_GRAB = "grab_payments"  # {payment key: {account_id, account_name, enabled}}
+PAYMENT_METHODS = "payment_methods"  # {payment key: {account_id, account_name, enabled}}
+OLD_PAYMENT_METHODS = "grab_payments"  # its name when Grab was the only sender
 
 
 class DecryptError(Exception):
@@ -131,7 +136,7 @@ def decrypt(token: str) -> str:
 
 
 def encrypt_secrets(fields: dict) -> dict:
-    """A copy of record fields with the tokens, password inputs and Grab payments encrypted.
+    """A copy of record fields with the tokens, password inputs and payment methods encrypted.
 
     {"ynab_refresh_token": "abc", "password_inputs": {"gcash": {"last_name": "Dela Cruz"}}}
     -> {"ynab_refresh_token": "gAAAAAB...", "password_inputs": {"gcash": "gAAAAAB..."}}
@@ -145,8 +150,8 @@ def encrypt_secrets(fields: dict) -> dict:
             source_key: encrypt(json.dumps(inputs))
             for source_key, inputs in fields[ENCRYPTED_INPUTS].items()
         }
-    if ENCRYPTED_GRAB in fields:
-        fields[ENCRYPTED_GRAB] = encrypt(json.dumps(fields[ENCRYPTED_GRAB]))
+    if PAYMENT_METHODS in fields:
+        fields[PAYMENT_METHODS] = encrypt(json.dumps(fields[PAYMENT_METHODS]))
     return fields
 
 
@@ -196,11 +201,16 @@ def save_user(sub: str, **fields) -> None:
 
     save_user("1234", enabled=True, ynab_refresh_token="abc",
               password_inputs={"gcash": {"last_name": "Dela Cruz", "mobile_last4": "1234"}})
-    Give tokens and password inputs in plain text: they're encrypted here.
+    Give tokens, password inputs and payment methods in plain text: they're
+    encrypted here. Saving payment_methods removes the older grab_payments in
+    the same write, so there's only ever one copy to read.
     """
+    fields = encrypt_secrets(fields)
+    if PAYMENT_METHODS in fields:
+        fields[OLD_PAYMENT_METHODS] = firestore.DELETE_FIELD
     # merge=<these fields> replaces each given field whole. merge=True would
     # merge maps key by key, so a source removed from `mappings` would stay.
-    _user_document(sub).set(encrypt_secrets(fields), merge=list(fields))
+    _user_document(sub).set(fields, merge=list(fields))
 
 
 def list_enabled_users() -> list[dict]:
