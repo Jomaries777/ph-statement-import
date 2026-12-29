@@ -4,7 +4,7 @@ They use the made-up inbox, store and YNAB login of tests/test_autoimport.py.
 """
 
 import unittest
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -13,7 +13,7 @@ import ynab
 
 from statement_etl.autoimport import receipts, runner
 from statement_etl.parsers import grab, green_gsm
-from statement_etl.parsers.receipt import PAYMENT_GRABPAY, card_payment
+from statement_etl.parsers.receipt import PAYMENT_GRABPAY, card_payment, qrph_payment
 from statement_etl.ynab_api import client
 from tests import test_autoimport as base
 from tests.fakes import ACCOUNT_ID, PLAN_ID, old_grab_payments, ynab_txn
@@ -25,6 +25,8 @@ CARD_RIDE = (FIXTURES / "ride_card.txt").read_text()
 GREEN_GSM_RIDE = (FIXTURES.parent / "green_gsm/ride_card.html").read_text()
 APPLE_LAYOUT_1 = (FIXTURES.parent / "apple/subscription_gcash.html").read_text()
 APPLE_LAYOUT_2 = (FIXTURES.parent / "apple/two_items_gcash.html").read_text()
+MAYA_CARD = (FIXTURES.parent / "maya_receipt/card.html").read_text()
+MAYA_QRPH = (FIXTURES.parent / "maya_receipt/qrph.html").read_text()
 
 GCASH = {"account_id": ACCOUNT_ID, "account_name": "GCash", "enabled": True}
 GRABPAY = {"account_id": base.OTHER_ACCOUNT_ID, "account_name": "GrabPay", "enabled": True}
@@ -396,6 +398,150 @@ class AppleTest(ReceiptTest):
             self.assertEqual(self.runs()[f"{msg_id}:apple"]["status"], runner.PARSE_ERROR)
         for private in self.PRIVATE:
             self.assertNotIn(private, "\n".join(logs.output) + str(self.runs()))
+
+
+class MayaTest(ReceiptTest):
+    """Maya's receipts: by card or QR Ph, and sometimes in two emails."""
+
+    PRIVATE = ("Juan", "0917000", "SAMPLE", "11111111-aaaa", "22222222-aaaa", "1,500", "420")
+
+    def add_maya(self, msg_id, html, received=base.NEW):
+        self.gmail.add(
+            msg_id,
+            received=received,
+            query=receipts.MAYA.email_query,
+            attachment=None,
+            body="",
+            html=html,
+        )
+
+    def add_maya_user(self, payments=None):
+        both = {card_payment("1234"): GCASH, qrph_payment("5678"): GRABPAY}
+        self.add_user(
+            both if payments is None else payments, receipt_senders={"maya_receipt": True}
+        )
+
+    def run_of(self, msg_id):
+        return self.runs().get(f"{msg_id}:maya_receipt")
+
+    def assert_nothing_private(self, text):
+        for private in self.PRIVATE:
+            self.assertNotIn(private, text)
+
+    def test_card_and_qr_ph_go_to_the_account_that_paid(self):
+        self.add_maya_user()
+        self.add_maya("m-1", MAYA_CARD)
+        self.add_maya("m-2", MAYA_QRPH)
+        with self.assertLogs(level="DEBUG") as logs:
+            self.assertEqual(runner.poll_all()["runs"], 2)
+            self.assertEqual(runner.poll_all()["runs"], 0)  # once per email
+
+        sent = {}
+        for call in self.upload.call_args_list:
+            (transaction,), account_id, _plan, _token = call.args
+            sent[account_id] = transaction
+        card, qrph = sent[ACCOUNT_ID], sent[base.OTHER_ACCOUNT_ID]
+        self.assertEqual((card["payee_name"], card["amount"]), ("SAMPLE SHOP INC", -1500000))
+        self.assertEqual((qrph["payee_name"], qrph["amount"]), ("SAMPLE TERMINAL .PH", -420000))
+        for transaction in (card, qrph):
+            self.assertEqual((transaction["cleared"], transaction["memo"]), ("uncleared", None))
+            self.assertIsNone(transaction["import_id"])
+        self.assertEqual(self.run_of("m-1")["wallet_name"], "Maya · Card ending 1234")
+        self.assertEqual(self.run_of("m-2")["wallet_name"], "Maya · QR Ph account ending 5678")
+        self.assert_nothing_private("\n".join(logs.output) + str(self.runs()))
+        self.assert_nothing_private(str(self.store.progress_history))
+
+    def test_unmapped_and_set_to_dont_import(self):
+        methods = ((card_payment("1234"), MAYA_CARD), (qrph_payment("5678"), MAYA_QRPH))
+        for payment, html in methods:
+            for row, status in ((None, runner.NO_WALLET), (DONT_IMPORT, None)):
+                with self.subTest(payment, status=status):
+                    self.store.runs.clear()
+                    self.add_maya_user({"gcash": GCASH, **({payment: row} if row else {})})
+                    msg_id = f"m-{payment[:4]}-{status}"
+                    self.add_maya(msg_id, html)
+                    runner.poll_all()
+                    run = self.run_of(msg_id)
+                    self.assertEqual(run and run["status"], status)
+        self.upload.assert_not_called()
+
+    def assert_repeat(self, msg_id):
+        run = self.run_of(msg_id)
+        self.assertEqual((run["status"], run["created"]), (runner.SAME_PAYMENT, 0))
+        self.assertIn("Same payment as another email", run["message"])
+        self.assertNotIn("ynab_transaction_id", run)
+
+    def test_two_emails_in_one_check_are_one_payment(self):
+        self.add_maya_user()
+        self.add_maya("m-1", MAYA_CARD)
+        self.add_maya("m-2", MAYA_CARD)
+        self.assertEqual(runner.poll_all()["runs"], 2)
+        self.upload.assert_called_once()
+        repeats = [m for m in ("m-1", "m-2") if self.run_of(m)["status"] != runner.OK]
+        self.assertEqual(len(repeats), 1)
+        self.assert_repeat(repeats[0])
+
+    def test_the_second_email_in_a_later_check_is_the_same_payment(self):
+        self.add_maya_user()
+        self.add_maya("m-1", MAYA_CARD)
+        runner.poll_all()
+        self.store.clear_runs(base.SUB)
+        self.add_maya("m-2", MAYA_CARD, received=datetime.now(UTC))
+        runner.poll_all()
+        self.upload.assert_called_once()
+        self.assert_repeat("m-2")
+
+    def test_the_second_email_when_the_first_had_a_problem(self):
+        self.add_maya_user({"gcash": GCASH})
+        self.add_maya("m-1", MAYA_CARD)
+        runner.poll_all()
+        self.assertEqual(self.run_of("m-1")["status"], runner.NO_WALLET)
+        # entered by hand, as the first one's message says; mapped for next time
+        self.add_maya_user()
+        self.add_maya("m-2", MAYA_CARD)
+        runner.poll_all()
+        self.upload.assert_not_called()
+        self.assert_repeat("m-2")
+
+    def test_a_busy_ynab_leaves_both_emails_for_the_next_check(self):
+        self.add_maya_user()
+        self.add_maya("m-1", MAYA_CARD)
+        self.add_maya("m-2", MAYA_CARD)
+        works, self.upload.side_effect = self.upload.side_effect, ynab.ApiException(status=503)
+        runner.poll_all()
+        self.assertEqual(self.runs(), {})
+        self.upload.reset_mock()
+        self.upload.side_effect = works
+        runner.poll_all()
+        self.upload.assert_called_once()
+
+    def test_the_same_shop_and_amount_twice_are_two_payments(self):
+        self.add_maya_user()
+        self.add_maya("m-1", MAYA_CARD)
+        self.add_maya("m-2", MAYA_CARD.replace("11111111-aaaa", "33333333-aaaa"))
+        runner.poll_all()
+        self.assertEqual(self.upload.call_count, 2)
+
+    def test_an_unreadable_receipt_keeps_the_email_private(self):
+        self.add_maya_user()
+        self.add_maya("m-1", MAYA_QRPH.replace("09170005678", "Juan 09170005678"))
+        with self.assertLogs(level="DEBUG") as logs:
+            runner.poll_all()
+        self.assertEqual(self.run_of("m-1")["status"], runner.PARSE_ERROR)
+        self.upload.assert_not_called()
+        self.assert_nothing_private("\n".join(logs.output) + str(self.runs()))
+
+    def test_only_maya_keeps_a_reference(self):
+        self.add_user()
+        self.add_receipt("r-1", GCASH_FOOD)
+        runner.poll_all()
+        self.assertNotIn("reference_hash", self.runs()["r-1:grab"])
+
+    def test_maya_off_isnt_searched(self):
+        self.add_user({card_payment("1234"): GCASH})  # Grab on, from before Maya
+        self.add_maya("m-1", MAYA_CARD)
+        runner.poll_all()
+        self.assertIsNone(self.run_of("m-1"))
 
 
 class OrderTest(ReceiptTest):

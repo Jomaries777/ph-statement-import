@@ -1,9 +1,10 @@
 """
-ph-statement-import - receipts: the emails Grab, Green GSM and Apple send
+ph-statement-import - receipts: the emails Grab, Green GSM, Apple and Maya send
 after each purchase, imported into YNAB as one transaction per receipt.
 
 Unlike a statement, a receipt isn't a PDF with a password. Each one says how it
-was paid (GCash, GrabPay Wallet, or a card's last 4 digits), and the user maps
+was paid (GCash, GrabPay Wallet, or the last 4 digits of a card or a QR Ph
+account), and the user maps
 each of those to a YNAB account in Settings. Every sender's receipts share those
 payment methods (payment_methods()); whose receipts are read is saved apart from
 them (sender_enabled()).
@@ -15,7 +16,8 @@ runner.process_user() calls these, in its steps 3 and 4, before the statements:
                                since the last check, oldest first, skipping
                                emails already in the run log
     process_receipt(...)     1. the email's text (HTML, no attachment)
-                             2. parse it (Sender.parser)
+                             2. parse it (Sender.parser); stop if another email
+                                was for the same payment (Sender.repeats)
                              3. the YNAB account its payment method is mapped to
                              4. upload one transaction with no import_id, so YNAB
                                 matches the statement's row onto it later, then
@@ -30,6 +32,8 @@ What happens when something fails, the same as for a statement email:
       tried again every 15 minutes, nor when the method is mapped later: the
       NO_WALLET message says to enter that one in YNAB by hand. A parser bug
       is a PARSE_ERROR too, so it never stops the statements in the same poll.
+    - A second email for the same payment (SAME_PAYMENT) uploads nothing, also
+      when the first one failed: its message already says what to do.
     - A method set to "Don't import" records nothing and uploads nothing.
     - YNAB busy (429) or down (5xx) raises and records nothing, so the next poll
       tries again. Any other YNAB error is recorded as YNAB_ERROR.
@@ -42,6 +46,7 @@ key and the status. Never the receipt's text, merchant, items, places, booking I
 address or a token.
 """
 
+import hashlib
 import json
 import logging
 from dataclasses import dataclass
@@ -52,7 +57,7 @@ import ynab
 
 from statement_etl import pipeline
 from statement_etl.autoimport import gmail, runner, store
-from statement_etl.parsers import apple, grab, green_gsm
+from statement_etl.parsers import apple, grab, green_gsm, maya_receipt
 from statement_etl.parsers.common import StatementError
 from statement_etl.parsers.receipt import PAYMENT_GRABPAY, payment_label
 from statement_etl.ynab_api import client, format
@@ -72,6 +77,7 @@ class Sender:
     email_query: str  # the Gmail search: only its receipts, no other email
     parser: ModuleType  # has parse_receipt(text) and to_transaction(receipt)
     html_only: bool = False  # its plain text isn't plain: read the HTML part
+    repeats: bool = False  # one payment can come in two emails, with the same reference
 
 
 GRAB = Sender(
@@ -102,7 +108,18 @@ APPLE = Sender(
     parser=apple,
     html_only=True,
 )
-SENDERS = {sender.key: sender for sender in (GRAB, GREEN_GSM, APPLE)}  # as listed on the page
+MAYA = Sender(
+    key=maya_receipt.SOURCE,
+    name="Maya",
+    about="shops paid through Maya",
+    # Not "Failed payment", "Voided payment" or statements. Gmail also looks in the
+    # sender's name, so this finds the ones that come through Apple's Hide My Email.
+    email_query='from:noreply@maya.ph subject:"Successful payment"',
+    parser=maya_receipt,
+    html_only=True,
+    repeats=True,
+)
+SENDERS = {s.key: s for s in (GRAB, GREEN_GSM, APPLE, MAYA)}  # as listed on the page
 
 
 def is_receipt_run(run: dict) -> bool:
@@ -120,7 +137,8 @@ def payment_methods(user: dict) -> dict:
     -> {"gcash": {"account_id": "...", "account_name": "GCash", "enabled": True},
         "card:1234": {"account_id": "...", "account_name": "BPI", "enabled": False}}
 
-    The keys are PAYMENT_GCASH, PAYMENT_GRABPAY and card_payment() of parsers/receipt.py.
+    The keys are PAYMENT_GCASH, PAYMENT_GRABPAY, card_payment() and
+    qrph_payment() of parsers/receipt.py.
     A record not saved since Grab was the only sender has them as `grab_payments`.
     {} when the user never set any.
     """
@@ -167,6 +185,15 @@ def receipts_on(user: dict) -> bool:
 def any_method_on(user: dict) -> bool:
     """Does at least one payment method go to a YNAB account?"""
     return any(method.get("enabled") for method in payment_methods(user).values())
+
+
+def reference_hash(sender: Sender, reference: str) -> str:
+    """A receipt's reference as the run log keeps it, to recognize a second email.
+
+    One way: Maya's references are long random codes, so the hash can't be
+    turned back into one, and it says nothing about the purchase.
+    """
+    return hashlib.sha256(f"{sender.key}:{reference}".encode()).hexdigest()
 
 
 def find_new_receipts(user: dict, gmail_token: str) -> list[tuple[Sender, str]]:
@@ -260,9 +287,15 @@ def _import_receipt(
         result["message"] = "The receipt couldn't be read."
         return runner.PARSE_ERROR
 
-    # 3. The account for how it was paid
+    # 3. The account for how it was paid, unless another email had this payment
     label = payment_label(receipt.payment)
     target["wallet_name"] = f"{sender.name} · {label}"
+    if sender.repeats:
+        reference = reference_hash(sender, receipt.booking_id)
+        if store.reference_seen(user["sub"], reference):
+            result["message"] = "Same payment as another email, so it wasn't added again."
+            return runner.SAME_PAYMENT
+        result["reference_hash"] = reference
     mapping = payment_methods(user).get(receipt.payment)
     if mapping is None:
         # Recorded and not tried again, so say what to do about this one

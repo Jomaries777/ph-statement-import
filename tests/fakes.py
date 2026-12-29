@@ -240,6 +240,10 @@ class FakeStore:
     def run_exists(self, sub, msg_id, source_key):
         return f"{msg_id}:{source_key}" in self.runs.get(sub, {})
 
+    def reference_seen(self, sub, reference_hash):
+        runs = self.runs.get(sub, {}).values()
+        return any(run.get("reference_hash") == reference_hash for run in runs)
+
     def write_run(self, sub, msg_id, source_key, **result):
         record = {**result, "source": source_key, "ran_at": datetime.now(UTC)}
         self.runs.setdefault(sub, {})[f"{msg_id}:{source_key}"] = record

@@ -59,6 +59,7 @@ class _LineParser(HTMLParser):
         self.lines: list[dict] = []
         self.text = ""  # the line so far
         self.rows: list[int] = []  # for each table row we're in, where its lines start
+        self.layout_rows: set[int] = set()  # how deep the rows are that held other rows
         self.links = 0  # how many <a> we're in
         self.in_block_link = False
         self.skipped = 0
@@ -97,7 +98,9 @@ class _LineParser(HTMLParser):
         elif tag in BLOCK_TAGS:
             self.end_line()
             if tag == "tr" and self.rows:
+                self.layout_rows.discard(len(self.rows))
                 self.rows.pop()
+                self.layout_rows.add(len(self.rows))
 
     def handle_data(self, data):
         if not self.skipped and not self.hidden and not self.in_block_link:
@@ -119,12 +122,15 @@ class _LineParser(HTMLParser):
         The first line of its table row: "Fare" and "742.00". An amount in a table
         of its own goes with the row that table is in: "Sample Video" and "₱ 224.00".
         Else, if it says it's money, the line before: "Subtotal", then "₱200.00".
+        Also in a row that already held other rows, like one around the whole
+        email: its first line is far above, e.g. the email's date.
         """
+        previous = self.lines[-1] if self.lines and ("₱" in amount or "PHP" in amount) else None
+        if previous and not previous["amount"] and len(self.rows) in self.layout_rows:
+            return previous
         for start in reversed(self.rows[-2:]):
             if start < len(self.lines):
                 if not self.lines[start]["amount"]:
                     return self.lines[start]
                 break
-        if ("₱" in amount or "PHP" in amount) and self.lines and not self.lines[-1]["amount"]:
-            return self.lines[-1]
-        return None
+        return previous if previous and not previous["amount"] else None
