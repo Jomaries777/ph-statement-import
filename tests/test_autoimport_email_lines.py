@@ -10,7 +10,7 @@ RECEIPT_HTML = """
 <body><!--[if mso]><p>Not shown</p><![endif]-->
 <table><tr><td>
   <div>Hope you enjoyed your ride!</div>
-  <table><tr><td>Total Paid</td><td><div>₱225.00</div></td></tr></table>
+  <table><tr><td>Total Paid</td><td><div>₱210.00</div></td></tr></table>
   <table>
     <tr><td> Fare </td><td><div> 218.00 </div></td></tr>
     <tr><td>Ride Cover
@@ -39,7 +39,7 @@ class EmailLinesTest(unittest.TestCase):
             shown(RECEIPT_HTML),
             [
                 ("Hope you enjoyed your ride!", ""),
-                ("Total Paid", "₱225.00"),
+                ("Total Paid", "₱210.00"),
                 ("Fare", "218.00"),
                 ("Ride Cover", "7.00"),
                 ("To remove it, opt out here.", ""),
@@ -55,12 +55,12 @@ class EmailLinesTest(unittest.TestCase):
         )
 
     def test_an_amount_without_a_label_keeps_its_own_line(self):
-        self.assertEqual(shown("<p>Total</p><p>225.00</p>"), [("Total", ""), ("225.00", "")])
+        self.assertEqual(shown("<p>Total</p><p>210.00</p>"), [("Total", ""), ("210.00", "")])
 
     def test_a_peso_amount_goes_with_the_line_before_it(self):
         self.assertEqual(
-            shown("<p>₱5.00</p><p>Total</p><p>₱225.00</p><p>₱9.00</p>"),
-            [("₱5.00", ""), ("Total", "₱225.00"), ("₱9.00", "")],
+            shown("<p>₱5.00</p><p>Total</p><p>₱210.00</p><p>₱9.00</p>"),
+            [("₱5.00", ""), ("Total", "₱210.00"), ("₱9.00", "")],
         )
 
     def test_what_the_email_hides_is_left_out(self):
@@ -80,7 +80,7 @@ class EmailLinesTest(unittest.TestCase):
 
     def test_plain_text_and_empty_messages(self):
         self.assertEqual(
-            shown("Total  225.00\n\n Paid\n", "text/plain"), [("Total 225.00", ""), ("Paid", "")]
+            shown("Total  210.00\n\n Paid\n", "text/plain"), [("Total 210.00", ""), ("Paid", "")]
         )
         self.assertEqual(email_lines({}), [])
 

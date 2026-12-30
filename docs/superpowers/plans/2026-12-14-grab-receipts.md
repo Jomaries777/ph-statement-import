@@ -25,10 +25,10 @@
 
 ## Review Focus
 
-1. **HTML entities in the text.** `gmail.message_text()` strips tags but doesn't unescape, so merchants arrive as `Sample Wings &amp; Steaks` and the peso sign may be `&#8369;`. Expected: the payee/memo shows `&` and amounts parse. Test in Task 2 (`test_unescapes_html_entities`).
+1. **HTML entities in the text.** `gmail.message_text()` strips tags but doesn't unescape, so merchants arrive as `Sample Grill &amp; Diner` and the peso sign may be `&#8369;`. Expected: the payee/memo shows `&` and amounts parse. Test in Task 2 (`test_unescapes_html_entities`).
 2. **Late-night food orders.** `Pick-up time: 13 Dec 26 00:30 +0800` is 12 Dec in UTC. Expected: the YNAB date is the Manila date, 13 Dec. Test in Task 2 (`test_food_date_is_manila_date`).
 3. **Amounts with thousands separators.** `TOTAL (INCL. TAX) ₱ 1,250.00`. Expected: `Decimal("1250.00")`. Test in Task 2 (`test_amount_with_thousands_separator`).
-4. **A payment method the user hasn't mapped** (a new card, `Cash`, or a split `Paid by GrabPay Wallet 100.00 1234 125.00`). Expected: never filed under a guessed account. Unmapped → `NO_WALLET` with the method named; split → `PARSE_ERROR`. Tests in Task 2 (`test_split_payment_is_an_error`) and Task 5 (`test_unmapped_card_is_recorded_as_no_account`).
+4. **A payment method the user hasn't mapped** (a new card, `Cash`, or a split `Paid by GrabPay Wallet 100.00 1234 110.00`). Expected: never filed under a guessed account. Unmapped → `NO_WALLET` with the method named; split → `PARSE_ERROR`. Tests in Task 2 (`test_split_payment_is_an_error`) and Task 5 (`test_unmapped_card_is_recorded_as_no_account`).
 5. **A receipt and its statement found in the same run.** Expected: the receipt is uploaded first, so YNAB can match the statement row to it. Test in Task 5 (`test_receipts_import_before_statements`).
 
 ---
@@ -97,15 +97,15 @@ Branch `feat/grab-receipt-parser` from `fix/balance-as-of-dates`.
 
 `food_gcash.txt`:
 ```
-Hope you enjoyed your food! TOTAL ₱ 750.00 DATE | TIME Pick-up time: 12 Dec 26 11:46 +0800 Order Details Vehicle type: GrabFood Issued to Juan Dela Cruz Booking code A-A1FOOD0000001AV Pick up location: Sample Wings &amp; Steaks - Sample Mall Drop off location: Home Profile: Personal Receipt Summary Payment Method: GCash Description: Amount: 1x ½ kg Garlic Parmesan (12 pcs / 1 Dozen) ₱ 655.00 Bleu Cheese Subtotal ₱ 655.00 Delivery Fee ₱ 94.00 Green Programme Fee ₱ 1.00 TOTAL (INCL. TAX) ₱ 750.00 Rate your meal! Stay organised! Tag your rides as Personal or Business in the app Help Centre Copyright © 2021 GrabTaxi Holdings Pte. Ltd. All rights reserved.
+Hope you enjoyed your food! TOTAL ₱ 840.00 DATE | TIME Pick-up time: 09 Dec 26 10:30 +0800 Order Details Vehicle type: GrabFood Issued to Juan Dela Cruz Booking code A-A1FOOD0000001AV Pick up location: Sample Grill &amp; Diner - Sample Mall Drop off location: Home Profile: Personal Receipt Summary Payment Method: GCash Description: Amount: 1x 1 kg Fried Chicken (6 pcs / 1 Bucket) ₱ 749.00 Gravy Subtotal ₱ 749.00 Delivery Fee ₱ 90.00 Green Programme Fee ₱ 1.00 TOTAL (INCL. TAX) ₱ 840.00 Rate your meal! Stay organised! Tag your rides as Personal or Business in the app Help Centre Copyright © 2021 GrabTaxi Holdings Pte. Ltd. All rights reserved.
 ```
 `ride_grabpay.txt`:
 ```
-Grab E-Receipt Standard | Taxi Hope you enjoyed your ride! Picked up on 06 December 2026 Booking ID: A-A1RIDE0000001AV Total Paid ₱225.00 4.9 Compliments for driver Great Personality Total Paid 225.00 Passenger Juan Dela Cruz Profile PERSONAL Paid by GrabPay Wallet 225.00 Learn more No more collecting receipts or processing claims. Got an issue? We've got your back. Lost Item Your Trip 2.18 km • 11 mins ⋮ ⋮ ⋮ Sample Office Bldg 6:33PM Sample Mall Entrance 6:45PM Grab Philippines Level 27 Sample Tower Pasig City, 1600 Philippines Follow us © Grab 2026
+Grab E-Receipt Standard | Taxi Hope you enjoyed your ride! Picked up on 03 December 2026 Booking ID: A-A1RIDE0000001AV Total Paid ₱210.00 4.9 Compliments for driver Great Personality Total Paid 210.00 Passenger Juan Dela Cruz Profile PERSONAL Paid by GrabPay Wallet 210.00 Learn more No more collecting receipts or processing claims. Got an issue? We've got your back. Lost Item Your Trip 3.40 km • 14 mins ⋮ ⋮ ⋮ Sample Office Bldg 9:10AM Sample Mall Entrance 9:24AM Grab Philippines Level 27 Sample Tower Pasig City, 1600 Philippines Follow us © Grab 2026
 ```
 `ride_card.txt`:
 ```
-Grab E-Receipt Standard Hope you enjoyed your ride! Picked up on 19 October 2026 Booking ID: A-A1RIDE0000002AV Total Paid ₱363.00 5.0 Compliments for driver Excellent Service Breakdown Fare 341.00 Mandatory Pickup Fare 15.00 Ride Cover opt-in To remove Ride Cover for future rides, opt out here . 7.00 Total Paid 363.00 Passenger Juan Dela Cruz Profile PERSONAL Paid by 1234 363.00 Learn more No more collecting receipts or processing claims. Your Trip 8.75 km ⋮ ⋮ Sample Tower Driveway Sample Office Bldg Grab Philippines © Grab 2026
+Grab E-Receipt Standard Hope you enjoyed your ride! Picked up on 22 October 2026 Booking ID: A-A1RIDE0000002AV Total Paid ₱355.00 5.0 Compliments for driver Excellent Service Breakdown Fare 333.00 Mandatory Pickup Fare 15.00 Ride Cover opt-in To remove Ride Cover for future rides, opt out here . 7.00 Total Paid 355.00 Passenger Juan Dela Cruz Profile PERSONAL Paid by 1234 355.00 Learn more No more collecting receipts or processing claims. Your Trip 6.20 km ⋮ ⋮ Sample Tower Driveway Sample Office Bldg Grab Philippines © Grab 2026
 ```
 
 **Interfaces:**
@@ -122,11 +122,11 @@ def test_food_receipt(self):
     r = grab.parse_receipt(FOOD)
     self.assertEqual(
         (r.kind, r.booking_id, r.date, r.total, r.payment),
-        ("food", "A-A1FOOD0000001AV", date(2026, 12, 12), Decimal("750.00"), "gcash"),
+        ("food", "A-A1FOOD0000001AV", date(2026, 12, 9), Decimal("840.00"), "gcash"),
     )
     self.assertEqual(
         r.details,
-        "Sample Wings & Steaks - Sample Mall: 1x ½ kg Garlic Parmesan (12 pcs / 1 Dozen) Bleu Cheese",
+        "Sample Grill & Diner - Sample Mall: 1x 1 kg Fried Chicken (6 pcs / 1 Bucket) Gravy",
     )
 
 
@@ -137,10 +137,10 @@ def test_ride_paid_with_grabpay(self):
         (
             "ride",
             "A-A1RIDE0000001AV",
-            date(2026, 12, 6),
-            Decimal("225.00"),
+            date(2026, 12, 3),
+            Decimal("210.00"),
             "grabpay",
-            "Standard | Taxi ride, 2.18 km",
+            "Standard | Taxi ride, 3.40 km",
         ),
     )
 
@@ -148,21 +148,21 @@ def test_ride_paid_with_grabpay(self):
 def test_ride_paid_by_card(self):
     r = grab.parse_receipt(RIDE_CARD)
     self.assertEqual(
-        (r.payment, r.total, r.details), ("card:1234", Decimal("363.00"), "Standard ride, 8.75 km")
+        (r.payment, r.total, r.details), ("card:1234", Decimal("355.00"), "Standard ride, 6.20 km")
     )
 
 
 def test_unescapes_html_entities(
     self,
-): ...  # FOOD with "₱" replaced by "&#8369;" still parses 750.00
+): ...  # FOOD with "₱" replaced by "&#8369;" still parses 840.00
 def test_food_date_is_manila_date(self): ...  # "13 Dec 26 00:30 +0800" -> date(2026, 12, 13)
 def test_amount_with_thousands_separator(
     self,
 ): ...  # TOTAL (INCL. TAX) ₱ 1,250.00 -> Decimal("1250.00")
-def test_unknown_payment_label_is_kept(self): ...  # "Paid by Cash 225.00" -> payment "Cash"
+def test_unknown_payment_label_is_kept(self): ...  # "Paid by Cash 210.00" -> payment "Cash"
 def test_split_payment_is_an_error(self):
     text = RIDE_GRABPAY.replace(
-        "Paid by GrabPay Wallet 225.00", "Paid by GrabPay Wallet 100.00 1234 125.00"
+        "Paid by GrabPay Wallet 210.00", "Paid by GrabPay Wallet 100.00 1234 110.00"
     )
     with self.assertRaisesRegex(StatementError, "more than one payment method"):
         grab.parse_receipt(text)
@@ -180,8 +180,8 @@ def test_to_transaction(self):
             "grab",
             "A-A1RIDE0000001AV",
             "Grab",
-            Decimal("-225.00"),
-            "Standard | Taxi ride, 2.18 km · Grab Ref: A-A1RIDE0000001AV",
+            Decimal("-210.00"),
+            "Standard | Taxi ride, 3.40 km · Grab Ref: A-A1RIDE0000001AV",
         ),
     )
 
@@ -223,7 +223,7 @@ def test_receipt_has_no_import_id(self):
     d = format.to_ynab_receipt(grab_txn, cleared=False)
     self.assertIsNone(d["import_id"])
     self.assertEqual(d["cleared"], "uncleared")
-    self.assertEqual(d["amount"], -225000)
+    self.assertEqual(d["amount"], -210000)
 
 
 # tests/test_ynab_client.py

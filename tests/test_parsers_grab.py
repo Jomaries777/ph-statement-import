@@ -33,7 +33,7 @@ class ParseReceiptTests(unittest.TestCase):
         r = grab.parse_receipt(FOOD)
         self.assertEqual(
             (r.kind, r.booking_id, r.date, r.total, r.payment),
-            ("food", "A-A1FOOD0000001AV", date(2026, 12, 12), Decimal("750.00"), "gcash"),
+            ("food", "A-A1FOOD0000001AV", date(2026, 12, 9), Decimal("840.00"), "gcash"),
         )
 
     def test_ride_paid_with_grabpay(self):
@@ -43,8 +43,8 @@ class ParseReceiptTests(unittest.TestCase):
             (
                 "ride",
                 "A-A1RIDE0000001AV",
-                date(2026, 12, 6),
-                Decimal("225.00"),
+                date(2026, 12, 3),
+                Decimal("210.00"),
                 "grabpay",
             ),
         )
@@ -53,28 +53,28 @@ class ParseReceiptTests(unittest.TestCase):
         r = grab.parse_receipt(RIDE_CARD)
         self.assertEqual(
             (r.payment, r.total),
-            ("card:1234", Decimal("363.00")),
+            ("card:1234", Decimal("355.00")),
         )
 
     def test_unescapes_html_entities(self):
         r = grab.parse_receipt(FOOD.replace("₱", "&#8369;"))
-        self.assertEqual(r.total, Decimal("750.00"))
+        self.assertEqual(r.total, Decimal("840.00"))
 
     def test_food_date_is_manila_date(self):
-        text = FOOD.replace("12 Dec 26 11:46 +0800", "13 Dec 26 00:30 +0800")
+        text = FOOD.replace("09 Dec 26 10:30 +0800", "13 Dec 26 00:30 +0800")
         self.assertEqual(grab.parse_receipt(text).date, date(2026, 12, 13))
 
     def test_amount_with_thousands_separator(self):
-        text = FOOD.replace("TOTAL (INCL. TAX) ₱ 750.00", "TOTAL (INCL. TAX) ₱ 1,250.00")
+        text = FOOD.replace("TOTAL (INCL. TAX) ₱ 840.00", "TOTAL (INCL. TAX) ₱ 1,250.00")
         self.assertEqual(grab.parse_receipt(text).total, Decimal("1250.00"))
 
     def test_unknown_payment_label_is_kept(self):
-        text = RIDE_GRABPAY.replace("Paid by GrabPay Wallet 225.00", "Paid by Cash 225.00")
+        text = RIDE_GRABPAY.replace("Paid by GrabPay Wallet 210.00", "Paid by Cash 210.00")
         self.assertEqual(grab.parse_receipt(text).payment, "Cash")
 
     def test_split_payment_is_an_error(self):
         text = RIDE_GRABPAY.replace(
-            "Paid by GrabPay Wallet 225.00", "Paid by GrabPay Wallet 100.00 1234 125.00"
+            "Paid by GrabPay Wallet 210.00", "Paid by GrabPay Wallet 100.00 1234 110.00"
         )
         with self.assertRaisesRegex(StatementError, "more than one payment method"):
             grab.parse_receipt(text)
@@ -83,20 +83,20 @@ class ParseReceiptTests(unittest.TestCase):
         text = RIDE_GRABPAY.replace("Learn more ", "")
         self.assertEqual(grab.parse_receipt(text).payment, "grabpay")
 
-    def ride_paid_by(self, paid_by: str, total: str = "225.00") -> str:
+    def ride_paid_by(self, paid_by: str, total: str = "210.00") -> str:
         """RIDE_GRABPAY with its payment section and total replaced."""
-        text = RIDE_GRABPAY.replace("Paid by GrabPay Wallet 225.00", f"Paid by {paid_by}")
-        return text.replace("Total Paid ₱225.00", f"Total Paid ₱{total}")
+        text = RIDE_GRABPAY.replace("Paid by GrabPay Wallet 210.00", f"Paid by {paid_by}")
+        return text.replace("Total Paid ₱210.00", f"Total Paid ₱{total}")
 
     def test_payment_ends_at_the_total_not_at_look_alike_text(self):
         cases = [
-            ("GCash 225.00 Your Trip 2.18 km", "225.00", PAYMENT_GCASH),
+            ("GCash 210.00 Your Trip 3.40 km", "210.00", PAYMENT_GCASH),
             (
-                "GrabPay Wallet 1,234.50 Learn more Your Trip 2.18 km",
+                "GrabPay Wallet 1,234.50 Learn more Your Trip 3.40 km",
                 "1,234.50",
                 PAYMENT_GRABPAY,
             ),
-            ("9876 363.00 Your Trip 2.18 km", "363.00", card_payment("9876")),
+            ("9876 355.00 Your Trip 3.40 km", "355.00", card_payment("9876")),
         ]
         for paid_by, total, expected in cases:
             with self.subTest(paid_by=paid_by):
@@ -104,12 +104,12 @@ class ParseReceiptTests(unittest.TestCase):
                 self.assertEqual(receipt.payment, expected)
 
     def test_split_payment_that_adds_up_is_an_error(self):
-        text = self.ride_paid_by("GCash 100.00 1234 125.00 Your Trip 2.18 km")
+        text = self.ride_paid_by("GCash 100.00 1234 110.00 Your Trip 3.40 km")
         with self.assertRaisesRegex(StatementError, "more than one payment method"):
             grab.parse_receipt(text)
 
     def test_payments_that_do_not_add_up_are_an_error(self):
-        for paid_by in ("GCash 100.00 Your Trip 2.18 km", "GCash 300.00 Learn more"):
+        for paid_by in ("GCash 100.00 Your Trip 3.40 km", "GCash 300.00 Learn more"):
             text = self.ride_paid_by(paid_by)
             with (
                 self.subTest(paid_by=paid_by),
@@ -119,7 +119,7 @@ class ParseReceiptTests(unittest.TestCase):
 
     def test_split_payment_error_has_no_receipt_text(self):
         text = RIDE_GRABPAY.replace(
-            "Paid by GrabPay Wallet 225.00", "Paid by GrabPay Wallet 100.00 1234 125.00"
+            "Paid by GrabPay Wallet 210.00", "Paid by GrabPay Wallet 100.00 1234 110.00"
         )
         with self.assertRaises(StatementError) as caught:
             grab.parse_receipt(text)
@@ -129,9 +129,9 @@ class ParseReceiptTests(unittest.TestCase):
     def test_zero_total_is_an_error(self):
         # Nothing to import; the error names no receipt text
         cases = {
-            "ride, only the total": RIDE_GRABPAY.replace("Total Paid ₱225.00", "Total Paid ₱0.00"),
+            "ride, only the total": RIDE_GRABPAY.replace("Total Paid ₱210.00", "Total Paid ₱0.00"),
             "ride, total and payment": self.ride_paid_by("GrabPay Wallet 0.00", "0.00"),
-            "food": FOOD.replace("TOTAL (INCL. TAX) ₱ 750.00", "TOTAL (INCL. TAX) ₱ 0.00"),
+            "food": FOOD.replace("TOTAL (INCL. TAX) ₱ 840.00", "TOTAL (INCL. TAX) ₱ 0.00"),
         }
         for case, text in cases.items():
             with self.subTest(case=case):
@@ -145,7 +145,7 @@ class ParseReceiptTests(unittest.TestCase):
             grab.parse_ride_payment("Paid by Learn more", Decimal("0.00"))
 
     def test_food_four_digit_year_is_an_error(self):
-        text = FOOD.replace("12 Dec 26 11:46", "12 Dec 2026 11:46")
+        text = FOOD.replace("09 Dec 26 10:30", "09 Dec 2026 10:30")
         with self.assertRaisesRegex(StatementError, "pick-up"):
             grab.parse_receipt(text)
 
@@ -154,7 +154,7 @@ class ParseReceiptTests(unittest.TestCase):
             grab.parse_receipt("Hope you enjoyed your groceries! TOTAL ₱ 10.00")
 
     def test_missing_total_is_an_error(self):
-        text = FOOD.replace("TOTAL (INCL. TAX) ₱ 750.00", "")
+        text = FOOD.replace("TOTAL (INCL. TAX) ₱ 840.00", "")
         with self.assertRaisesRegex(StatementError, "total"):
             grab.parse_receipt(text)
 
@@ -177,13 +177,13 @@ class ToTransactionTests(unittest.TestCase):
                 "grab",
                 "A-A1RIDE0000001AV",
                 "Grab",
-                Decimal("-225.00"),
+                Decimal("-210.00"),
             ),
         )
 
     def test_food_payee(self):
         t = grab.to_transaction(grab.parse_receipt(FOOD))
-        self.assertEqual((t.payee, t.date), ("GrabFood", date(2026, 12, 12)))
+        self.assertEqual((t.payee, t.date), ("GrabFood", date(2026, 12, 9)))
 
     def test_the_memo_is_blank(self):
         for text in (FOOD, RIDE_GRABPAY, RIDE_CARD):

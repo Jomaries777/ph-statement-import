@@ -131,10 +131,10 @@ class ToYnabTest(unittest.TestCase):
 GRAB_TXN = Transaction(
     source="grab",
     key="A-A1RIDE0000001AV",
-    date=datetime(2026, 12, 6, 9, 30),
+    date=datetime(2026, 12, 3, 9, 30),
     payee="Grab",
-    amount=Decimal("-225.00"),
-    memo="Standard | Taxi ride, 2.18 km · Grab Ref: A-A1RIDE0000001AV",
+    amount=Decimal("-210.00"),
+    memo="Standard | Taxi ride, 3.40 km · Grab Ref: A-A1RIDE0000001AV",
 )
 
 
@@ -143,7 +143,7 @@ class ToYnabReceiptTest(unittest.TestCase):
         d = ynab_format.to_ynab_receipt(GRAB_TXN, cleared=False)
         self.assertIsNone(d["import_id"])
         self.assertEqual(d["cleared"], "uncleared")
-        self.assertEqual(d["amount"], -225000)
+        self.assertEqual(d["amount"], -210000)
 
     def test_cleared_receipt(self):
         self.assertEqual(ynab_format.to_ynab_receipt(GRAB_TXN, cleared=True)["cleared"], "cleared")
@@ -153,7 +153,7 @@ class ToYnabReceiptTest(unittest.TestCase):
         statement_row = ynab_format.to_ynab(GRAB_TXN)
         for key in ("date", "payee_name", "amount", "memo", "flag_color"):
             self.assertEqual(receipt[key], statement_row[key])
-        self.assertEqual(receipt["date"], "2026-12-06")
+        self.assertEqual(receipt["date"], "2026-12-03")
 
 
 class WaitsForStatementTest(unittest.TestCase):

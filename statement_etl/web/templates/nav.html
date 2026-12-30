@@ -1,9 +1,10 @@
 {#- The menu on every page. The page says which it is before including it:
       {% set nav = "upload" %}{% include "nav.html" %}
-    "upload", "auto-import", "receipts", "settings", "transfer-rules", or "" (legal pages).
+    "upload", "auto-import", "receipts", "receipt-upload", "settings", "transfer-rules", or "" (legal pages).
     What isn't available in this mode isn't listed (app.py's *_enabled). -#}
 {%- set in_settings = nav == "settings" or (nav == "transfer-rules" and auto_import_enabled) %}
 {%- set in_statements = nav in ("upload", "auto-import") %}
+{%- set in_receipts = nav in ("receipts", "receipt-upload") %}
 {%- macro item(page, href, text, id="") %}
 <a href="{{ href }}"{% if id %} id="{{ id }}"{% endif %}
    {%- if nav == page %} aria-current="page"{% endif %}
@@ -13,10 +14,12 @@
   <div class="nav-row">
     {%- if auto_import_enabled %}
     <a href="/"{% if in_statements %} class="active"{% endif %}>Statements</a>
-    {{- item("receipts", "/receipts", "Receipts", "receipts-link") }}
+
+    <a href="/receipts" id="receipts-link"{% if in_receipts %} class="active"{% endif %}>Receipts</a>
     <a href="/settings" id="settings-link"{% if in_settings %} class="active"{% endif %}>Settings</a>
     {%- else %}
     {{- item("upload", "/", "Statements") }}
+    {{- item("receipt-upload", "/receipts/upload", "Receipts", "receipts-link") }}
     {%- if transfer_rules_enabled %}
     {{- item("transfer-rules", "/transfer-rules", "Transfer rules", "transfer-rules-link") }}
     {%- endif %}
@@ -26,6 +29,11 @@
   <div class="nav-row nav-sub">
     {{- item("upload", "/", "Manual upload") }}
     {{- item("auto-import", "/auto-import", "Auto-import", "auto-import-link") }}
+  </div>
+  {%- elif auto_import_enabled and in_receipts %}
+  <div class="nav-row nav-sub">
+    {{- item("receipt-upload", "/receipts/upload", "Manual upload", "receipt-upload-link") }}
+    {{- item("receipts", "/receipts", "Auto-import") }}
   </div>
   {%- elif auto_import_enabled and in_settings %}
   <div class="nav-row nav-sub">

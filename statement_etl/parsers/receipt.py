@@ -44,8 +44,8 @@ AMOUNT = r"([\d,]+\.\d{2})"
 class Receipt:
     """One receipt.
 
-    Receipt(kind="ride", booking_id="A-A1RIDE0000001AV", date=date(2026, 12, 6),
-            total=Decimal("225.00"), payment="grabpay")
+    Receipt(kind="ride", booking_id="A-A1RIDE0000001AV", date=date(2026, 12, 3),
+            total=Decimal("210.00"), payment="grabpay")
     """
 
     kind: str  # e.g. "food", "ride" or "purchase"
@@ -75,6 +75,14 @@ def qrph_payment(last4: str) -> str:
     "1234" -> "qrph:1234"
     """
     return QRPH_PREFIX + last4
+
+
+def is_known_payment(payment: str) -> bool:
+    """Is this a payment key the app has a name for, and not just what was printed?
+
+    "gcash", "card:1234" -> True; "Cash" -> False
+    """
+    return payment in PAYMENT_LABELS or payment.startswith((CARD_PREFIX, QRPH_PREFIX))
 
 
 def payment_label(payment: str) -> str:
@@ -111,7 +119,7 @@ def payment_key(label: str) -> str:
 def normalise(text: str) -> str:
     """Unescape HTML entities and collapse whitespace.
 
-    "Steaks &amp;  Wings\\n" -> "Steaks & Wings"
+    "Diner &amp;  Grill\\n" -> "Diner & Grill"
     """
     return " ".join(html.unescape(text).split())
 
@@ -147,7 +155,7 @@ def to_total(sender: str, text: str) -> Decimal:
 def parse_date(sender: str, text: str, date_format: str, what: str) -> date:
     """A printed date, or a StatementError.
 
-    ("Grab", "12 Dec 26", "%d %b %y", "pick-up date") -> date(2026, 12, 12)
+    ("Grab", "09 Dec 26", "%d %b %y", "pick-up date") -> date(2026, 12, 9)
     """
     try:
         return datetime.strptime(text, date_format).date()
@@ -163,9 +171,9 @@ def parse_date(sender: str, text: str, date_format: str, what: str) -> date:
 def to_transaction(receipt: Receipt, source: str, payee: str) -> Transaction:
     """The Receipt as a neutral Transaction: an outflow, with the sender's number as its key.
 
-    (Receipt(ride, "A-A1RIDE0000001AV", 2026-12-06, 225.00, ...), "grab", "Grab")
+    (Receipt(ride, "A-A1RIDE0000001AV", 2026-12-03, 210.00, ...), "grab", "Grab")
         -> Transaction(source="grab", key="A-A1RIDE0000001AV", payee="Grab",
-                       amount=Decimal("-225.00"), memo=None)
+                       amount=Decimal("-210.00"), memo=None)
 
     The memo stays blank, also after a statement row matches the receipt
     (intent/receipts/spec.md); the email says what was bought.

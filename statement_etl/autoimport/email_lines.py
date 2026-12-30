@@ -2,7 +2,7 @@
 ph-statement-import - an email as lines of text, to show it on the Receipts page.
 
     email_lines(gmail.get_message("token", "18c2f0a1b2"))
-    -> [{"text": "Total Paid", "amount": "₱225.00"}, {"text": "GCash", "amount": ""}, ...]
+    -> [{"text": "Total Paid", "amount": "₱210.00"}, {"text": "GCash", "amount": ""}, ...]
 
 gmail.message_text() is for the parsers and joins everything into one line.
 This keeps the email's own lines, and puts an amount next to what it's for.

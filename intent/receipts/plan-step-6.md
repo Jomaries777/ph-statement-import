@@ -1,11 +1,11 @@
 # Plan: receipts, step 6, upload a receipt PDF (from intent.md 2026-12-29)
-From: [spec.md](spec.md). Status: draft, waiting for the product owner's approval.
+From: [spec.md](spec.md). Status: approved 2026-12-30.
 
 Step 6 adds a page for a receipt email saved as a PDF, for Grab (food and rides) and Green GSM. Accepted when a saved email can be imported in local mode, and uploading it again asks first.
 
 ## Decisions
 
-These need the product owner's approval.
+Approved by the product owner.
 
 1. **One PDF, one receipt.** Gmail groups emails with the same subject, so **Print all** on a Grab conversation can put many receipts in one PDF. Such a PDF is refused, with how to print just one: open that email's ⋮ menu, then **Print**.
 2. **The app never decides on its own that an upload is a duplicate.** If YNAB may already have the purchase, the page shows the entry it found and asks. The user can still add it.
@@ -63,8 +63,8 @@ The Grab ride has every field, in another order. Values here are made up:
 
 | Field | In the PDF |
 |---|---|
-| Total | `₱225.00` above its label, then `Total Paid 225.00` in the breakdown |
-| Paid with | `Passenger Paid by`, the passenger's name, then `GGCash 225.00`. The first G is the logo. |
+| Total | `₱210.00` above its label, then `Total Paid 210.00` in the breakdown |
+| Paid with | `Passenger Paid by`, the passenger's name, then `GGCash 210.00`. The first G is the logo. |
 
 So Grab's PDF gets its own rules for these two fields. The email's rules don't change. The exact rules are written from the real samples.
 
@@ -109,6 +109,13 @@ Two things keep this safe:
 - **The email comes while the user is uploading.** Both could look at the same moment and find nothing. The time for it is a second or two.
 - **YNAB doesn't answer after the click.** The page says to look in YNAB before trying again. A second try also searches first.
 - **Going back to the old version.** Runs marked "Already in YNAB" would show that text with a warning color. No YNAB entry is lost.
+
+## Changes while building
+
+- An email that's "Already in YNAB" keeps the ID of the entry it found, so Imported receipts can show its payee, date and amount, and a second email with the same ones is added as another purchase.
+- If YNAB doesn't answer while a receipt is being added, the page says to look in YNAB first, and keeps the receipt. Trying again finds the entry if it was added.
+- The made-up PDFs are written by a test helper (`tests/make_receipt_pdf.py`), not saved in the repo, which ignores every PDF.
+- `green_gsm.py` didn't change: its PDF has the same text order as its email.
 
 ## Proof
 

@@ -281,6 +281,14 @@ def reference_seen(sub: str, reference_hash: str) -> bool:
     return bool(list(query.limit(1).stream()))
 
 
+def receipt_entry_seen(sub: str, transaction_id: str) -> bool:
+    """True if a run of this user already stands for this YNAB transaction
+    (its ynab_transaction_id), so it isn't a sign that a receipt was uploaded by hand."""
+    same = firestore.FieldFilter("ynab_transaction_id", "==", transaction_id)
+    query = _user_document(sub).collection(RUNS).where(filter=same)
+    return bool(list(query.limit(1).stream()))
+
+
 def write_run(sub: str, msg_id: str, source_key: str, **result) -> None:
     """Record one email's import, with ran_at set to now (UTC).
 

@@ -48,8 +48,8 @@ Read from the email's text (`gmail.message_text()`); there is no attachment. Two
 |---|---|---|
 | Marker | "Hope you enjoyed your food!" | "Hope you enjoyed your ride!" |
 | Booking ID | `Booking code A-A1FOOD0000001AV` | `Booking ID: A-A1RIDE0000001AV` |
-| Date | `Pick-up time: 12 Dec 26 11:46 +0800` | `Picked up on 06 December 2026` (date only) |
-| Total | `TOTAL (INCL. TAX) ₱ 750.00` | `Total Paid ₱225.00` |
+| Date | `Pick-up time: 09 Dec 26 10:30 +0800` | `Picked up on 03 December 2026` (date only) |
+| Total | `TOTAL (INCL. TAX) ₱ 840.00` | `Total Paid ₱210.00` |
 | Paid with | `Payment Method: GCash` / `GrabPay Wallet` | `Paid by` … `GrabPay Wallet` / `1234` (card's last 4) |
 | Details | merchant (`Pick up location`), items, fees | ride type, pick-up and drop-off places |
 
@@ -69,8 +69,8 @@ Gmail query: `from:no-reply@grab.com subject:"Your Grab E-Receipt"`.
 
 | | Payee | Memo |
 |---|---|---|
-| GrabFood | `GrabFood` | `Sample Wings & Steaks - Sample Mall: 1x ½ kg Garlic Parmesan · Grab Ref: A-A1FOOD0000001AV` |
-| Ride | `Grab` | `Standard \| Taxi ride, 2.18 km · Grab Ref: A-A1RIDE0000001AV` |
+| GrabFood | `GrabFood` | `Sample Grill & Diner - Sample Mall: 1x 1 kg Fried Chicken · Grab Ref: A-A1FOOD0000001AV` |
+| Ride | `Grab` | `Standard \| Taxi ride, 3.40 km · Grab Ref: A-A1RIDE0000001AV` |
 
 Ride memos carry the ride type and distance, not the route: rides paid by card print the two places with no times, so they can't be told apart reliably. Every memo ends with `Grab Ref: <booking ID>`, which lets the user find the email from YNAB and lets the app recognise a receipt in YNAB. The payee stays short so YNAB's payee rules and categories work across merchants.
 

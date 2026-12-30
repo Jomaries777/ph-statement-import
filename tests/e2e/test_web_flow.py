@@ -23,11 +23,13 @@ import re
 import tempfile
 import unittest
 import urllib.parse
+from datetime import date
 from pathlib import Path
 from unittest import mock
 
 import tests  # noqa: F401 - the safety net: nothing reaches YNAB or the keyring
 from statement_etl import local_settings
+from tests import make_receipt_pdf
 from tests.e2e import fake_ynab, make_pdf
 from tests.e2e.fake_server import FakeServer
 from tests.hosted import PUBLIC_URL, hosted_mode
@@ -556,6 +558,86 @@ class WebFlowTest(BrowserTest):
             [(t.amount, t.transfer_account_id) for t in other_sides], [(-250000, gcash)]
         )
         self.assertEqual(self.console_errors, [])
+
+
+class ReceiptUploadTest(BrowserTest):
+    """/receipts/upload in local mode: a receipt PDF, a token, an account."""
+
+    def setUp(self):
+        super().setUp()
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.food = make_receipt_pdf.write(folder / "food.pdf", *make_receipt_pdf.FOOD)
+        self.two = make_receipt_pdf.write(
+            folder / "two.pdf", *make_receipt_pdf.FOOD, *make_receipt_pdf.RIDE
+        )
+        self.page.click("#receipts-link")
+        expect(self.page.locator("h1")).to_have_text("Upload a receipt")
+
+    def read(self, pdf):
+        self.page.set_input_files("#pdf", str(pdf))
+        self.page.click("#read-btn")
+
+    def grab_food(self):
+        transactions = self.ynab.transactions(fake_ynab.EXISTING_ACCOUNT_ID)
+        return [t for t in transactions if t.payee_name == "GrabFood"]
+
+    def test_add_a_receipt_and_the_same_one_again(self):
+        page = self.page
+        add = page.locator("#upload-btn")
+        self.read(self.food)
+        expect(page.locator("#receipt")).to_contain_text("GrabFood")
+        expect(page.locator("#receipt")).to_contain_text("₱840.00")
+        expect(page.locator("#receipt")).to_contain_text("Dec 9, 2026 · paid with GCash")
+        expect(add).to_be_disabled()
+
+        page.fill("#ynab-token", fake_ynab.TOKEN)
+        page.click("#token-btn")
+        expect(page.locator("#plan")).to_have_value(fake_ynab.PLAN_ID)
+        page.select_option("#account", fake_ynab.EXISTING_ACCOUNT_ID)
+        expect(add).to_have_text("Add to YNAB")
+        expect(add).to_be_enabled()
+        add.click()
+        expect(page.locator("#upload-msg")).to_contain_text("GrabFood ₱840.00 was added to YNAB")
+        expect(page.locator("#ynab-link")).to_be_visible()
+        expect(add).to_be_disabled()
+        self.assertEqual(len(self.grab_food()), 1)
+
+        # The same PDF again: it asks first
+        self.read(self.food)
+        expect(page.locator("#found")).to_contain_text("may already be in YNAB")
+        expect(page.locator("#found li")).to_have_text("GrabFood · Dec 9, 2026 · ₱840.00")
+        expect(add).to_have_text("Add anyway")
+        self.assertEqual(len(self.grab_food()), 1)
+        page.reload(wait_until="networkidle")  # still waiting, and still connected
+        expect(page.locator("#receipt")).to_contain_text("GrabFood")
+        page.select_option("#account", fake_ynab.EXISTING_ACCOUNT_ID)
+        expect(add).to_have_text("Add anyway")
+        add.click()
+        expect(page.locator("#upload-msg")).to_contain_text("was added to YNAB")
+        self.assertEqual(len(self.grab_food()), 2)
+        self.assertEqual(self.console_errors, [])
+
+    def test_an_entry_added_after_the_check(self):
+        page = self.page
+        self.read(self.food)
+        page.fill("#ynab-token", fake_ynab.TOKEN)
+        page.click("#token-btn")
+        page.select_option("#account", fake_ynab.EXISTING_ACCOUNT_ID)
+        expect(page.locator("#upload-btn")).to_be_enabled()
+        account = fake_ynab.EXISTING_ACCOUNT_ID
+        self.ynab._add(account, date(2026, 12, 9), "GrabFood", -840000)
+        page.click("#upload-btn")
+        expect(page.locator("#found")).to_contain_text("may already be in YNAB")
+        expect(page.locator("#upload-btn")).to_have_text("Add anyway")
+        self.assertEqual(len(self.grab_food()), 1)
+
+    def test_a_refused_pdf(self):
+        self.read(self.food)
+        expect(self.page.locator("#receipt")).to_be_visible()
+        self.read(self.two)
+        expect(self.page.locator("#receipt-msg")).to_contain_text("more than one receipt")
+        expect(self.page.locator("#receipt")).to_be_hidden()
+        expect(self.page.locator("#upload-btn")).to_be_disabled()
 
 
 class HostedWebFlowTest(BrowserTest):
