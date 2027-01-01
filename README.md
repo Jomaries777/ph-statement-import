@@ -133,9 +133,13 @@ With `GEMINI_API_KEY` in `APP_CONFIG`, the upload page shows **Categorize new tr
 
 `FLASK_SECRET_KEY`, `YNAB_CLIENT_ID` and `YNAB_CLIENT_SECRET` are required in hosted mode (`GOOGLE_CLIENT_SECRET`, `ENCRYPTION_KEYS` and `ALLOWED_GOOGLE_EMAILS` too when `GOOGLE_CLIENT_ID` is set). If one is missing, the app stops at startup with a message that names the missing key (never a value). Without a fixed `FLASK_SECRET_KEY`, every restart would sign everyone out.
 
+### Upload a receipt
+
+On `/receipts/upload` (**Receipts** in the menu), in local and hosted mode, upload a Grab or Green GSM receipt email saved as a PDF. It becomes one unapproved YNAB transaction. If the account may already have that purchase, the page shows the entry and asks first. See [Upload a receipt](docs/getting-started.md#upload-a-receipt).
+
 ### Auto-import (hosted)
 
-In hosted mode with `GOOGLE_CLIENT_ID` set, invited users can import emailed statements and receipts (Grab, Green GSM, Apple, Maya) automatically. Steps 1 to 4 are on `/settings`, step 5 on `/auto-import` (both in the menu). `/receipts` turns each receipt sender on or off and lists the imported receipts:
+In hosted mode with `GOOGLE_CLIENT_ID` set, invited users can import emailed statements and receipts (Grab, Green GSM, Apple, Maya) automatically. Steps 1 to 4 are on `/settings`, step 5 on `/auto-import` (both in the menu). `/receipts` (**Receipts → Auto-import**) turns each receipt sender on or off and lists the imported receipts:
 
 1. **Connect Gmail** (`gmail.readonly`, read-only) — only Google accounts listed in `ALLOWED_GOOGLE_EMAILS` (in `APP_CONFIG`) can turn it on.
 2. **Connect YNAB** via YNAB OAuth login.

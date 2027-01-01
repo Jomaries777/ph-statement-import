@@ -19,7 +19,9 @@ runner.process_user() calls these, in its steps 3 and 4, before the statements:
                              2. parse it (Sender.parser); stop if another email
                                 was for the same payment (Sender.repeats)
                              3. the YNAB account its payment method is mapped to
-                             4. upload one transaction with no import_id, so YNAB
+                             4. stop if the account already has it, from an
+                                uploaded PDF (Sender.uploadable). Else upload one
+                                transaction with no import_id, so YNAB
                                 matches the statement's row onto it later, then
                                 let Gemini pick its category if the user turned
                                 that on (runner.categorize_created)
@@ -34,6 +36,9 @@ What happens when something fails, the same as for a statement email:
       is a PARSE_ERROR too, so it never stops the statements in the same poll.
     - A second email for the same payment (SAME_PAYMENT) uploads nothing, also
       when the first one failed: its message already says what to do.
+    - A receipt that's already in the account, and that no other run stands for
+      (ALREADY_IN_YNAB), uploads nothing. Its run then stands for that entry, so
+      a second email with the same payee, date and amount is added.
     - A method set to "Don't import" records nothing and uploads nothing.
     - YNAB busy (429) or down (5xx) raises and records nothing, so the next poll
       tries again. Any other YNAB error is recorded as YNAB_ERROR.
@@ -60,7 +65,7 @@ from statement_etl.autoimport import gmail, runner, store
 from statement_etl.parsers import apple, grab, green_gsm, maya_receipt
 from statement_etl.parsers.common import StatementError
 from statement_etl.parsers.receipt import PAYMENT_GRABPAY, payment_label
-from statement_etl.ynab_api import client, format
+from statement_etl.ynab_api import client, duplicates, format
 
 log = logging.getLogger(__name__)
 
@@ -78,6 +83,7 @@ class Sender:
     parser: ModuleType  # has parse_receipt(text) and to_transaction(receipt)
     html_only: bool = False  # its plain text isn't plain: read the HTML part
     repeats: bool = False  # one payment can come in two emails, with the same reference
+    uploadable: bool = False  # its emails can also be uploaded as a PDF (parsers/receipt_pdf.py)
 
 
 GRAB = Sender(
@@ -86,6 +92,7 @@ GRAB = Sender(
     about="rides and food",
     email_query='from:no-reply@grab.com subject:"Your Grab E-Receipt"',
     parser=grab,
+    uploadable=True,
 )
 GREEN_GSM = Sender(
     key=green_gsm.SOURCE,
@@ -95,6 +102,7 @@ GREEN_GSM = Sender(
     email_query='from:noreply@2c2p.com subject:"payment to green and smart mobility"',
     parser=green_gsm,
     html_only=True,
+    uploadable=True,
 )
 APPLE = Sender(
     key=apple.SOURCE,
@@ -314,6 +322,15 @@ def _import_receipt(
         sender.parser.to_transaction(receipt), cleared=receipt.payment == PAYMENT_GRABPAY
     )
     try:
+        if sender.uploadable:
+            entry = _entry_made_by_hand(user, transaction, mapping["account_id"], ynab_token)
+            if entry:
+                result.update(ynab_transaction_id=str(entry.id), plan_id=user["plan_id"])
+                result["message"] = (
+                    "YNAB already had an entry with this payee, date and amount, so it wasn't"
+                    " added again. If this is a second purchase, enter it in YNAB yourself."
+                )
+                return runner.ALREADY_IN_YNAB
         uploaded = client.import_transactions(
             [transaction], mapping["account_id"], user["plan_id"], ynab_token
         )
@@ -328,3 +345,13 @@ def _import_receipt(
         result.update(ynab_transaction_id=str(created[0].id), plan_id=user["plan_id"])
     runner.categorize_created(user, created, ynab_token, result, progress)
     return runner.OK
+
+
+def _entry_made_by_hand(user: dict, transaction: dict, account_id: str, ynab_token: str):
+    """The account's entry for this receipt that no email made, or None.
+
+    The user uploaded the receipt's PDF, or typed it in YNAB. An entry another
+    email made is another purchase: two equal rides on one day are both added.
+    """
+    found = duplicates.same_receipts(transaction, account_id, user["plan_id"], ynab_token)
+    return next((t for t in found if not store.receipt_entry_seen(user["sub"], str(t.id))), None)

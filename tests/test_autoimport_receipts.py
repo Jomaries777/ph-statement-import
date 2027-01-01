@@ -14,7 +14,7 @@ import ynab
 from statement_etl.autoimport import receipts, runner
 from statement_etl.parsers import grab, green_gsm
 from statement_etl.parsers.receipt import PAYMENT_GRABPAY, card_payment, qrph_payment
-from statement_etl.ynab_api import client
+from statement_etl.ynab_api import client, duplicates
 from tests import test_autoimport as base
 from tests.fakes import ACCOUNT_ID, PLAN_ID, old_grab_payments, ynab_txn
 
@@ -41,7 +41,9 @@ class ReceiptTest(base.RunnerTest):
         self.upload = mock.Mock(
             side_effect=lambda *args: SimpleNamespace(transactions=[ynab_txn(id="txn-grab")])
         )
+        self.in_ynab = []  # the account's entries that look like the receipt
         for patcher in (
+            mock.patch.object(duplicates, "same_receipts", lambda *args: list(self.in_ynab)),
             mock.patch.object(receipts, "store", self.store),
             mock.patch.object(receipts, "gmail", self.gmail),
             mock.patch.object(client, "import_transactions", self.upload),
@@ -120,7 +122,7 @@ class ImportTest(ReceiptTest):
         self.assertEqual(len(transactions), 1)
         self.assertIsNone(transactions[0]["import_id"])
         self.assertEqual(transactions[0]["cleared"], "uncleared")
-        self.assertEqual(transactions[0]["amount"], -750000)
+        self.assertEqual(transactions[0]["amount"], -840000)
         run = self.run_of("r-1")
         self.assertEqual((run["status"], run["created"], run["skipped"]), (runner.OK, 1, 0))
         self.assertEqual((run["account_id"], run["account_name"]), (ACCOUNT_ID, "GCash"))
@@ -129,7 +131,7 @@ class ImportTest(ReceiptTest):
         # which YNAB transaction it became, and nothing about the purchase
         self.assertIsNone(transactions[0]["memo"])
         self.assertEqual((run["ynab_transaction_id"], run["plan_id"]), ("txn-grab", PLAN_ID))
-        for purchase in ("750", "A-A1FOOD0000001AV", "Sample"):
+        for purchase in ("840", "A-A1FOOD0000001AV", "Sample"):
             self.assertNotIn(purchase, str(run))
 
     def test_grabpay_receipt_is_cleared(self):
@@ -234,6 +236,68 @@ class ImportTest(ReceiptTest):
         self.assertEqual(self.runs(), {})
         self.assertEqual(self.store.get_user(base.SUB)["last_checked"], base.LAST_CHECKED)
         self.assertIsNone(self.store.get_user(base.SUB).get("progress"))
+
+
+class UploadedFirstTest(ReceiptTest):
+    """An email whose receipt was already uploaded as a PDF, or typed in YNAB."""
+
+    def test_the_email_isnt_added_again(self):
+        self.add_user()
+        self.add_receipt("r-1", GCASH_FOOD)
+        self.in_ynab = [ynab_txn(id="txn-uploaded")]
+        with self.assertLogs(level="DEBUG") as logs:
+            runner.poll_all()
+        self.upload.assert_not_called()
+        run = self.run_of("r-1")
+        self.assertEqual((run["status"], run["created"]), (runner.ALREADY_IN_YNAB, 0))
+        self.assertIn("If this is a second purchase, enter it in YNAB", run["message"])
+        self.assertEqual((run["ynab_transaction_id"], run["plan_id"]), ("txn-uploaded", PLAN_ID))
+        for private in ("GrabFood", "840", "A-A1FOOD0000001AV"):
+            self.assertNotIn(private, str(run) + "\n".join(logs.output))
+
+    def test_a_second_equal_email_is_another_purchase(self):
+        self.add_user()
+        self.add_receipt("r-1", GCASH_FOOD)
+        self.in_ynab = [ynab_txn(id="txn-uploaded")]
+        runner.poll_all()
+        self.add_receipt("r-2", GCASH_FOOD, received=datetime.now(UTC))
+        runner.poll_all()
+        self.upload.assert_called_once()
+        self.assertEqual(self.run_of("r-2")["status"], runner.OK)
+
+    def test_two_equal_emails_are_both_added(self):
+        self.add_user()
+
+        def add(*_args):
+            added = ynab_txn(id=f"txn-{len(self.in_ynab)}")
+            self.in_ynab.append(added)
+            return SimpleNamespace(transactions=[added])
+
+        self.upload.side_effect = add
+        self.add_receipt("r-1", GCASH_FOOD)
+        self.add_receipt("r-2", GCASH_FOOD)
+        runner.poll_all()
+        self.assertEqual(self.upload.call_count, 2)
+
+    def test_only_senders_that_can_be_uploaded_are_looked_up(self):
+        uploadable = {key for key, sender in receipts.SENDERS.items() if sender.uploadable}
+        self.assertEqual(uploadable, {"grab", "green_gsm"})
+        self.add_user({"gcash": GCASH}, receipt_senders={"apple": True})
+        self.in_ynab = [ynab_txn(id="txn-1")]
+        self.gmail.add(
+            "a-1", query=receipts.APPLE.email_query, attachment=None, body="", html=APPLE_LAYOUT_1
+        )
+        runner.poll_all()
+        self.upload.assert_called_once()
+
+    def test_a_busy_ynab_records_nothing(self):
+        self.add_user()
+        self.add_receipt("r-1", GCASH_FOOD)
+        busy = mock.Mock(side_effect=ynab.ApiException(status=503))
+        with mock.patch.object(duplicates, "same_receipts", busy):
+            runner.poll_all()
+        self.assertEqual(self.runs(), {})
+        self.upload.assert_not_called()
 
 
 class GreenGsmTest(ReceiptTest):
@@ -577,7 +641,7 @@ class LoggingTest(ReceiptTest):
         with self.assertLogs(level="DEBUG") as logs:
             runner.poll_all()
         text = "\n".join(logs.output)
-        for private in ("Sample Wings", "A-A1FOOD0000001AV", "A-A1RIDE0000002AV", "Sample Tower"):
+        for private in ("Sample Grill", "A-A1FOOD0000001AV", "A-A1RIDE0000002AV", "Sample Tower"):
             self.assertNotIn(private, text)
         self.assertIn("grab", text)
 

@@ -244,6 +244,10 @@ class FakeStore:
         runs = self.runs.get(sub, {}).values()
         return any(run.get("reference_hash") == reference_hash for run in runs)
 
+    def receipt_entry_seen(self, sub, transaction_id):
+        runs = self.runs.get(sub, {}).values()
+        return any(run.get("ynab_transaction_id") == transaction_id for run in runs)
+
     def write_run(self, sub, msg_id, source_key, **result):
         record = {**result, "source": source_key, "ran_at": datetime.now(UTC)}
         self.runs.setdefault(sub, {})[f"{msg_id}:{source_key}"] = record

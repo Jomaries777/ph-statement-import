@@ -126,15 +126,30 @@ python -m statement_etl.web
 
 Then open http://localhost:5050.
 
+## Upload a receipt
+
+This works in the app on your computer and on the hosted site, without Google sign-in. It takes **Grab** (food and rides) and **Green GSM** receipt emails.
+
+1. **Save the email as a PDF.** In Gmail on a computer, open the email, click the **⋮** menu on that email, then **Print**, and choose **Save as PDF**. Don't use **Print all**: Gmail groups emails with the same subject, and a PDF with more than one receipt is refused.
+2. **Read it.** In the app, open **Receipts** (on the hosted site, then **Manual upload**), choose the PDF and click **Read**. Check the payee, date, amount and how it was paid.
+3. **Choose where it goes.** Connect to YNAB, then choose the plan and the account that paid. If you're signed in with Google on the hosted site, the account from **Settings** is already chosen.
+4. **Click Add to YNAB.** It arrives unapproved with a blank memo, like a receipt from Gmail.
+
+**If it may already be in YNAB**, the page shows the entry it found, and the button says **Add anyway**. It looks in the chosen account for the same payee, date and amount, and for a statement row with the same amount within 10 days. Add it only if it's another purchase.
+
+An uploaded receipt isn't listed under **Imported receipts**, which lists emails. A screenshot or a scan can't be read, because it has no text.
+
 ## Receipts from Gmail (hosted auto-import)
 
-This part is for the hosted site's **Receipts** page, not the app on your computer. Besides statements, it can import your **Grab** e-receipts, your **Green GSM** ride receipts (the emails come from 2C2P) your **Apple** receipts (subscriptions, iCloud+, App Store) and your **Maya** receipts (shops paid through Maya, by card or QR Ph), one YNAB transaction per receipt.
+This part is for the hosted site's **Receipts → Auto-import** page, not the app on your computer. Besides statements, it can import your **Grab** e-receipts, your **Green GSM** ride receipts (the emails come from 2C2P) your **Apple** receipts (subscriptions, iCloud+, App Store) and your **Maya** receipts (shops paid through Maya, by card or QR Ph), one YNAB transaction per receipt.
 
 **What to map.** In **Settings**, under **Payment methods**, choose a YNAB account for each way you pay: **GCash**, **GrabPay Wallet**, and each card (click **+ Add a card** and enter its last 4 digits). For Maya receipts, also click **+ Add a QR Ph account** for each wallet or bank you scan QR codes with, and enter the last 4 digits of its account number (for a mobile wallet, often your mobile number). A card is added once, whoever the receipt is from. Leave a row on "Don't import" to skip that payment method. Each receipt goes to the account that paid for it. A receipt paid some other way, or with a card or account you haven't added, shows in **Receipts** as "No account", and nothing is sent to YNAB. That receipt isn't tried again once you map it: do that for future receipts, and enter that one in YNAB yourself.
 
 **Turning it on.** In **Receipts**, click **Turn on Grab**, **Turn on Green GSM**, **Turn on Apple** or **Turn on Maya**; each has its own button. Receipts from before that aren't imported, except ones from about the last hour, because each search starts a little before the last one. Turning a sender off keeps your payment methods.
 
 **Imported receipts.** The same page lists your newest receipts (up to 50, among your last 200 imports) with their status and **Open email**, which shows the email's text in the app: what you paid for, the total and the reference number, without pictures and ads. It's read from your Gmail when you tap it, so it needs the email to still be there. Payee, date and amount are read from YNAB when you open the page, so they show what's there now, also after you edit or move one. "Not in YNAB any more" means it was deleted there. Receipts imported before December 29, 2026 show only their status, account and link. **Clear** on Recent imports doesn't empty this list.
+
+**Already in YNAB.** If you uploaded a Grab or Green GSM receipt as a PDF, or typed it in yourself, and its email arrives later, the email is listed as "Already in YNAB" and isn't added again. That's when the account has an entry with the same payee, date and amount that no other email made. If it was really a second purchase, enter it in YNAB yourself.
 
 **Apple receipts.** One email is one transaction, for the total, even when it lists several subscriptions. The date is the one Apple prints, often a day before the email arrives. GCash and cards are read. A receipt paid another way, or partly with your Apple Account balance, shows an error in **Receipts** and nothing is sent to YNAB. If you turned off renewal receipts in your Apple account, there is no email to import. Refunds come in with your statement.
 
@@ -150,7 +165,7 @@ This part is for the hosted site's **Receipts** page, not the app on your comput
 - **The receipt has to be in YNAB before the statement row.** Receipts arrive within minutes, so this only bites if you import a statement by hand in the middle of the month. If a statement row is already in YNAB when its receipt arrives, YNAB keeps both, and you delete one.
 - **The amounts have to match.** If GCash or your bank charged a different amount than the receipt total (for example a fee), YNAB can't match them, and you delete one by hand.
 - **YNAB matches on account, amount and date, not on the payee.** Any charge of the same amount in the same account within 10 days of a receipt can be merged with it, even one from another shop. Check the merged transaction if two charges of the same amount are close together.
-- **The run log is the only guard against a receipt imported twice.** Receipts go to YNAB without an import ID (that's what lets YNAB merge them), so YNAB can't spot a repeat. If the upload works but recording the run fails, the next check imports that receipt again, and you delete one.
+- **For Apple and Maya, the run log is the only guard against a receipt imported twice.** Receipts go to YNAB without an import ID (that's what lets YNAB merge them), so YNAB can't spot a repeat. If the upload works but recording the run fails, the next check imports that receipt again, and you delete one. For Grab and Green GSM, the next check finds the entry and shows "Already in YNAB".
 
 ## Updating to a new version
 

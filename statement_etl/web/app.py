@@ -20,6 +20,7 @@ check reuse ynab_api/accounts.py.
 This file creates the Flask app, serves the /privacy and /terms pages, and
 starts it. The other routes are in blueprints, one per job:
     upload.py      - the page, parsing, plans / accounts, balance checks, upload
+    receipt_upload.py - a receipt email saved as a PDF -> YNAB
     ynab_auth.py   - connecting to YNAB: personal access token or OAuth login
     auto_import.py - Gmail auto-import (hosted mode with GOOGLE_CLIENT_ID only)
     receipts.py    - whose receipts are read, and the imported ones (same condition)
@@ -33,7 +34,7 @@ and their helpers:
     limits.py      - rate limits (hosted mode only)
     token_store.py - the token saved in the OS secure store
 The page is templates/index.html, with its CSS and JavaScript in static/app.css
-and static/app.js (no inline code, so a strict Content-Security-Policy works).
+and static/connect_step.js and app.js (no inline code, so a strict Content-Security-Policy works).
 Every response gets security headers (SECURITY_HEADERS below). Hosted mode
 also gets HTTPS-only cookies, rate limits and idle expiry of STORE entries.
 A balance mismatch is only a warning: the upload is always allowed. A newly
@@ -77,6 +78,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 from statement_etl.web import (
     auto_import,
+    receipt_upload,
     receipts,
     settings,
     token_store,
@@ -110,7 +112,7 @@ SECURITY_HEADERS = {
 }
 
 # The privacy and terms pages: change the date with every change to them
-LEGAL_LAST_UPDATED = "29 December 2026"
+LEGAL_LAST_UPDATED = "30 December 2026"
 CONTACT_EMAIL = "froze.settle-1p@icloud.com"
 
 # The app's own log lines, INFO and up, go to stderr, which Cloud Run keeps;
@@ -130,6 +132,7 @@ app.jinja_env.globals["auto_import_enabled"] = AUTO_IMPORT
 app.jinja_env.globals["transfer_rules_enabled"] = TRANSFER_RULES
 app.register_blueprint(upload.blueprint)
 app.register_blueprint(ynab_auth.blueprint)
+app.register_blueprint(receipt_upload.blueprint)
 if AUTO_IMPORT:
     app.register_blueprint(auto_import.blueprint)
     app.register_blueprint(receipts.blueprint)

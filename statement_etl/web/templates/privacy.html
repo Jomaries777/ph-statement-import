@@ -33,6 +33,17 @@
       upload it isn't stored: it is used once, to open the PDF.</li>
   </ul>
 
+  <h2>Receipt PDFs you upload</h2>
+  <ul>
+    <li>A Grab or Green GSM receipt PDF is read in memory and discarded right away. It is never
+      written to disk.</li>
+    <li>Its payee, date, amount and how it was paid (for a card, its last 4 digits) stay in
+      memory until you add it to YNAB, or for 30 minutes without activity. The name and email
+      address printed on it aren't kept.</li>
+    <li>Before adding it, the app looks in the YNAB account you chose for the same purchase, and
+      shows you what it finds. That isn't stored.</li>
+  </ul>
+
   <h2>Your YNAB connection</h2>
   <ul>
     <li>You connect with your YNAB login, on YNAB's own page. The app never asks for your YNAB
@@ -44,7 +55,7 @@
 
   <h2>Optional: Auto-import from Gmail</h2>
   <p>Auto-import is off unless an invited user turns it on at <code>/auto-import</code> in the
-    hosted app. Visitors who only upload statement PDFs by hand never connect Google and have
+    hosted app. Visitors who only upload PDFs by hand never connect Google and have
     nothing stored.</p>
   <ul>
     <li><strong>What emails are read:</strong> Auto-import asks for read-only Gmail access
@@ -65,7 +76,9 @@
       For a receipt, the entry also has how it was paid (for a card or a QR Ph account, its last 4 digits) and
       the IDs of the YNAB transaction and plan it went to — never the amount, the booking number,
       or what you bought. Maya can send the same receipt twice, so a Maya entry also has a one-way
-      code made from the receipt's reference number. It can't be turned back into that number. To list your
+      code made from the receipt's reference number. It can't be turned back into that number. For a
+      Grab or Green GSM email, the app first looks in your YNAB account for the same purchase, so one
+      you uploaded as a PDF isn't added twice. To list your
       imported receipts, the app reads their payee, date and amount from YNAB each time you open
       the Receipts page. When you tap <strong>Open email</strong> there, it reads that one receipt
       email from your Gmail again and shows you its text. Neither is stored.</li>

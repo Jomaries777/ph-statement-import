@@ -39,7 +39,9 @@ from statement_etl.ynab_api.accounts import get_user
 
 YNAB_AUTHORIZE_URL = "https://app.ynab.com/oauth/authorize"
 # Pages /oauth/login?next=... is allowed to return to (no open redirects)
-NEXT_PAGES = {page: page for page in ("/", "/auto-import", "/settings", "/transfer-rules")}
+NEXT_PAGES = {
+    page: page for page in ("/", "/auto-import", "/receipts/upload", "/settings", "/transfer-rules")
+}
 
 blueprint = Blueprint("ynab_auth", __name__)
 

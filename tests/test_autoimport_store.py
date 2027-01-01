@@ -289,6 +289,12 @@ class RunTest(StoreTestCase):
         store.clear_runs(SUB)  # hidden on the page, still known
         self.assertTrue(store.reference_seen(SUB, "abc"))
 
+    def test_receipt_entry_seen(self):
+        store.write_run(SUB, "msg-1", "grab", status="ok", ynab_transaction_id="txn-1")
+        self.assertTrue(store.receipt_entry_seen(SUB, "txn-1"))
+        self.assertFalse(store.receipt_entry_seen(SUB, "txn-2"))
+        self.assertFalse(store.receipt_entry_seen("someone-else", "txn-1"))
+
     def test_list_runs_newest_first(self):
         times = [datetime(2026, 10, 1, tzinfo=UTC) + timedelta(minutes=n) for n in range(3)]
         for number, ran_at in enumerate(times):
@@ -351,6 +357,7 @@ class FakeStoreTest(StoreTestCase):
         "save_ynab_tokens",
         "run_exists",
         "reference_seen",
+        "receipt_entry_seen",
         "write_run",
         "list_runs",
         "clear_runs",

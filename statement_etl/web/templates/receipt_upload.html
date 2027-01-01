@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Upload a receipt · Statement → YNAB Import</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+{% set nav = "receipt-upload" %}{% include "nav.html" %}
+<!-- static/receipt_upload.js starts from these data-* values -->
+<main class="narrow" id="receipt-main"
+      data-has-saved-ynab="{{ 'true' if has_saved_ynab else 'false' }}"
+      data-plan-id="{{ plan_id }}"
+      data-receipt='{{ receipt|tojson }}'>
+  <header>
+    <h1>Upload a receipt</h1>
+    <div class="header-right">
+      <span id="status-pill" class="pill">○ Not connected</span>
+    </div>
+  </header>
+
+  <!-- ① Receipt -->
+  <section id="card-receipt" class="card">
+    <h2><span><span class="num">1</span>Receipt</span><span class="done">✓</span></h2>
+    <p>A <strong>Grab</strong> or <strong>Green GSM</strong> receipt email, saved as a PDF. In Gmail
+      on a computer, open the ⋮ menu of that one email, then <strong>Print</strong> and
+      <strong>Save as PDF</strong>.</p>
+    <form id="receipt-form">
+      <div class="row"><label for="pdf">PDF</label>
+        <input id="pdf" name="pdf" type="file" accept="application/pdf,.pdf" required></div>
+      <div class="actions"><button id="read-btn" type="submit">Read</button></div>
+    </form>
+    <div id="receipt-msg" class="msg hidden"></div>
+    <div id="receipt" class="spaced hidden">
+      <div class="receipt-row"><strong id="receipt-payee"></strong><strong id="receipt-amount"></strong></div>
+      <div class="muted"><span id="receipt-date"></span> · paid with <span id="receipt-paid-with"></span></div>
+    </div>
+  </section>
+
+  {% include "connect_step.html" %}
+
+  <!-- ③ Plan & Account -->
+  <section id="card-target" class="card disabled">
+    <h2><span><span class="num">3</span>Plan &amp; Account</span><span class="done">✓</span></h2>
+    <div class="row"><label for="plan">Plan</label>
+      <select id="plan"><option value="">— connect to YNAB first —</option></select></div>
+    <div class="row"><label for="account">Account</label>
+      <select id="account"><option value="">—</option></select></div>
+    <p id="account-note" class="small-note muted hidden"></p>
+    <div id="target-msg" class="msg hidden"></div>
+  </section>
+
+  <!-- ④ Add to YNAB -->
+  <section id="card-upload" class="card disabled">
+    <h2><span><span class="num">4</span>Add to YNAB</span><span class="done">✓</span></h2>
+    <p id="upload-summary" class="muted"></p>
+    <!-- Entries that may be the same purchase (/api/receipt/check) -->
+    <div id="found" class="msg warn hidden"></div>
+    <div class="actions spaced"><button id="upload-btn" type="button" disabled>Add to YNAB</button></div>
+    <div id="upload-msg" class="msg hidden"></div>
+    <div id="added" class="actions spaced hidden">
+      <span class="muted">Review and approve it in YNAB.</span>
+      <a id="ynab-link" href="#" target="_blank" rel="noopener">Open YNAB ↗</a>
+    </div>
+  </section>
+</main>
+{% include "footer.html" %}
+
+<script src="/static/connect_step.js"></script>
+<script src="/static/receipt_upload.js"></script>
+</body>
+</html>

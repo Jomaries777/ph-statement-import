@@ -102,14 +102,14 @@ def to_ynab_receipt(t: Transaction, cleared: bool) -> dict:
     from the account (e.g. GrabPay); others stay "uncleared" until the
     statement confirms them.
 
-    Transaction(source="grab", key="A-A1RIDE0000001AV", date=date(2026, 12, 6),
-                payee="Grab", amount=Decimal("-225.00"),
+    Transaction(source="grab", key="A-A1RIDE0000001AV", date=date(2026, 12, 3),
+                payee="Grab", amount=Decimal("-210.00"),
                 memo=None),
     cleared=False
-    -> {"date": "2026-12-06",
+    -> {"date": "2026-12-03",
         "payee_name": "Grab",
         "import_id": None,
-        "amount": -225000,
+        "amount": -210000,
         "memo": None,
         "flag_color": None,
         "cleared": "uncleared"}

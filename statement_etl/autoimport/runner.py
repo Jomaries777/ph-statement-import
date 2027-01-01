@@ -97,6 +97,7 @@ BALANCE_MISMATCH = "balance mismatch"
 YNAB_ERROR = "YNAB error"
 NO_ATTACHMENT = "no attachment"
 NO_WALLET = "no account"  # for an account of the source that isn't on the page
+ALREADY_IN_YNAB = "already in YNAB"  # a receipt uploaded as a PDF, or typed by hand
 SAME_PAYMENT = "same payment"  # a receipt whose payment another email already had
 
 # The step an email's import is on, shown on the page while it runs (Progress).

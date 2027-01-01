@@ -314,7 +314,8 @@ class PageViewTest(AutoImportWebTest):
         entries = {
             "/": "Manual upload",
             "/auto-import": "Auto-import",
-            "/receipts": "Receipts",
+            "/receipts": "Auto-import",
+            "/receipts/upload": "Manual upload",
             "/settings": "Connections and payment",
             "/transfer-rules": "Transfer rules",
             "/privacy": None,
